@@ -1,0 +1,2347 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Pogoda — dokładna pogoda z GPS tam, gdzie jesteś. Pobierz aplikację na Androida albo otwórz wersję na iPhone'a i w przeglądarce." />
+    <link rel="icon" href="data:," />
+    <title>Pogoda — strona aplikacji</title>
+    <style>
+      /* Krytyczne style na start: ciemne tło od razu (bez białego ekranu na
+         iOS) i komunikat ładowania w kolorach strony, zanim wyrenderuje się
+         treść. Wysokość przez svh/dvh, bez zależności od vh. */
+      html { background: #0b0e1a; }
+      body { min-height: 100svh; min-height: 100dvh; }
+      #page-loading {
+        position: fixed; inset: 0; z-index: 100;
+        display: flex; align-items: center; justify-content: center;
+        padding: 24px; background: #0b0e1a; color: #eef1ff;
+        font-family: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        text-align: center;
+      }
+      #page-loading[hidden] { display: none; }
+      .page-loading-box { max-width: 34rem; }
+      .page-loading-spinner {
+        width: 38px; height: 38px; margin: 0 auto 16px; border-radius: 50%;
+        border: 4px solid rgba(56, 189, 248, 0.25); border-top-color: #38bdf8;
+        animation: page-loading-spin 0.9s linear infinite;
+      }
+      @keyframes page-loading-spin { to { transform: rotate(360deg); } }
+      #page-loading-text { margin: 0; font-size: 1.08rem; font-weight: 800; }
+      #page-loading-fallback { margin: 14px 0 0; color: #a7aed1; font-size: 0.98rem; line-height: 1.55; }
+      #page-loading-fallback[hidden] { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        .page-loading-spinner { animation: none; }
+      }
+    </style>
+    <script>
+      // Bezpieczny dostęp do pamięci przeglądarki: jedyne miejsce w stronie,
+      // które odwołuje się do niej bezpośrednio. Na iOS (tryb prywatny, wbudowane
+      // przeglądarki, ramki) samo odwołanie potrafi rzucić wyjątkiem — tutaj
+      // każdy błąd jest łapany, a dane trzymane są wtedy w pamięci strony,
+      // więc żaden błąd pamięci nie zatrzyma skryptów ani renderowania.
+      window.safeStorage = (function () {
+        var memory = {};
+        function backend() {
+          try { return window.localStorage || null; } catch (e) { return null; }
+        }
+        return {
+          getItem: function (key) {
+            try {
+              var store = backend();
+              var value = store ? store.getItem(key) : null;
+              if (value !== null && value !== undefined) return value;
+            } catch (e) { /* przechodzimy do pamięci strony */ }
+            return Object.prototype.hasOwnProperty.call(memory, key) ? memory[key] : null;
+          },
+          setItem: function (key, value) {
+            memory[key] = String(value);
+            try {
+              var store = backend();
+              if (store) store.setItem(key, String(value));
+            } catch (e) { /* wartość zostaje w pamięci strony */ }
+          },
+          removeItem: function (key) {
+            delete memory[key];
+            try {
+              var store = backend();
+              if (store) store.removeItem(key);
+            } catch (e) { /* nic więcej do zrobienia */ }
+          }
+        };
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+      body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+    </style>
+    <style>
+      :root {
+        --bg: #0b0e1a;
+        --bg-soft: #11162a;
+        --card: #161c36;
+        --card-line: rgba(255, 255, 255, 0.09);
+        --text: #eef1ff;
+        --muted: #a7aed1;
+        --blue: #3b82f6;
+        --sky: #38bdf8;
+        --green: #22c55e;
+        --orange: #fb923c;
+        --violet: #a78bfa;
+        --pink: #f472b6;
+        --radius: 20px;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+      /* ---------- Tło jak w aplikacji 1.16 ----------
+         Ciemny granat #0b0e1a z granatowo-fioletową poświatą (#1a1446)
+         u góry i delikatnymi akcentami niebiesko-fioletowymi niżej.
+         Warstwa fixed za całą treścią, wyższa od ekranu, żeby paralaksa
+         (przesunięcie --bg-shift ustawiane przy przewijaniu) nigdy nie
+         odsłoniła krawędzi. Kafelki i teksty bez zmian. */
+      .app-bg {
+        position: fixed; left: 0; right: 0; top: -18%; height: 136%;
+        z-index: 0; pointer-events: none;
+        background:
+          radial-gradient(95% 46% at 50% 7%, rgba(96, 66, 235, 0.40), rgba(26, 20, 70, 0.58) 48%, transparent 74%),
+          radial-gradient(62% 34% at 90% 32%, rgba(37, 99, 235, 0.24), transparent 70%),
+          radial-gradient(58% 30% at 6% 74%, rgba(88, 40, 180, 0.22), transparent 70%),
+          linear-gradient(180deg, #1a1446 0%, #12102e 36%, var(--bg) 70%, #0d1122 100%);
+        transform: translate3d(0, var(--bg-shift, 0px), 0);
+        will-change: transform;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .app-bg { transform: none; will-change: auto; }
+      }
+      .wrap { position: relative; z-index: 1; max-width: 1060px; margin: 0 auto; padding: 0 18px; }
+      section { padding: 34px 0 6px; }
+      h2 {
+        font-size: clamp(1.45rem, 4.5vw, 2rem);
+        font-weight: 900;
+        letter-spacing: -0.01em;
+        margin: 0 0 6px;
+      }
+      .section-sub { color: var(--muted); margin: 0 0 20px; font-size: 1rem; }
+      a { color: var(--sky); }
+
+      /* ---------- Przełącznik języka PL/EN/UA ---------- */
+      .lang-switch {
+        position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 12px; z-index: 60;
+        display: flex; gap: 4px; padding: 4px;
+        background: rgba(11, 14, 26, 0.85);
+        border: 1px solid var(--card-line); border-radius: 999px;
+        backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      }
+      .lang-btn {
+        border: none; cursor: pointer; font-family: inherit;
+        font-weight: 900; font-size: 0.82rem; line-height: 1;
+        min-height: 32px; padding: 6px 14px; border-radius: 999px;
+        background: transparent; color: var(--muted);
+      }
+      .lang-btn.active { background: linear-gradient(135deg, #0284c7, #38bdf8); color: #03141f; }
+
+      /* ---------- Nagłówek / hero ---------- */
+      .hero { padding: 58px 0 10px; }
+      .hero-grid { display: grid; gap: 34px; align-items: center; }
+      @media (min-width: 880px) {
+        .hero-grid { grid-template-columns: 1.15fr 0.85fr; }
+      }
+      .app-head { display: flex; align-items: center; gap: 16px; }
+      .app-icon {
+        width: 84px; height: 84px; border-radius: 22px; flex: none;
+        box-shadow: 0 14px 34px rgba(56, 189, 248, 0.28);
+        display: block;
+      }
+      .app-name { font-size: clamp(2.2rem, 8vw, 3.1rem); font-weight: 900; line-height: 1.05; margin: 0; }
+      .app-ver { color: var(--muted); font-weight: 700; font-size: 0.95rem; margin-top: 4px; }
+      .tagline {
+        font-size: clamp(1.35rem, 5vw, 1.9rem);
+        font-weight: 800; line-height: 1.25; margin: 22px 0 10px;
+        background: linear-gradient(92deg, #7dd3fc, #a78bfa 55%, #fb923c);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+      }
+      .lead { color: var(--muted); font-size: 1.06rem; margin: 0 0 22px; max-width: 34rem; }
+      .lead strong { color: var(--text); }
+      .hero-cta { display: flex; flex-wrap: wrap; gap: 10px; }
+      .chip-link {
+        display: inline-flex; align-items: center; gap: 8px;
+        min-height: 48px; padding: 10px 18px; border-radius: 999px;
+        font-weight: 800; text-decoration: none; font-size: 1rem;
+      }
+      .chip-android { background: linear-gradient(135deg, #16a34a, #22c55e); color: #04150a; }
+      .chip-ghost { background: rgba(255,255,255,0.06); color: var(--text); border: 1px solid var(--card-line); }
+
+      /* ---------- Makieta telefonu ---------- */
+      .phone-stage { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+      /* Animacja pogodowa przy makiecie: warstwa canvas nad telefonem i
+         lekko wokół niego, delikatna (nie zasłania tekstu makiety) i
+         całkowicie przepuszczająca kliknięcia. Efekt zmienia się przy
+         każdej kolejnej wizycie (licznik w skrypcie na dole strony). */
+      .phone-fx-wrap { position: relative; }
+      .phone-fx-wrap .phone { position: relative; z-index: 1; }
+      #phone-fx {
+        position: absolute; top: -30px; left: 50%; z-index: 2;
+        width: min(calc(100% + 76px), calc(100vw - 16px));
+        height: calc(100% + 60px);
+        transform: translateX(-50%);
+        pointer-events: none;
+      }
+      .fx-caption {
+        position: relative; z-index: 3; margin: 0; text-align: center;
+        color: var(--muted); font-weight: 700; font-size: 0.9rem;
+        background: rgba(11, 14, 26, 0.55);
+        border: 1px solid var(--card-line); border-radius: 999px;
+        padding: 6px 14px;
+      }
+      .phone {
+        width: min(300px, 84vw);
+        background: #05070f;
+        border: 1px solid rgba(255,255,255,0.16);
+        border-radius: 42px;
+        padding: 12px;
+        box-shadow: 0 30px 60px rgba(0,0,0,0.55), 0 0 0 6px rgba(255,255,255,0.03);
+      }
+      .phone-screen {
+        background: linear-gradient(180deg, #101736 0%, #0b0e1a 70%);
+        border-radius: 32px; overflow: hidden; padding: 14px 14px 18px;
+        position: relative;
+      }
+      .phone-notch { width: 96px; height: 20px; background: #05070f; border-radius: 999px; margin: 0 auto 12px; }
+      .ph-loc { text-align: center; color: var(--muted); font-weight: 700; font-size: 0.82rem; }
+      .ph-loc b { color: var(--text); display: block; font-size: 0.98rem; }
+      .ph-temp { text-align: center; font-size: 4rem; font-weight: 900; line-height: 1.05; margin: 2px 0 0; }
+      .ph-cond { text-align: center; color: var(--sky); font-weight: 800; font-size: 0.92rem; margin-bottom: 12px; }
+      .ph-banner {
+        background: linear-gradient(120deg, #14532d, #1e3a8a);
+        border-radius: 14px; padding: 10px 12px; text-align: center;
+        font-weight: 800; font-size: 0.85rem; margin-bottom: 12px;
+      }
+      .ph-banner .ph-count { display: block; font-size: 1.05rem; font-weight: 900; color: #fde68a; margin-top: 2px; }
+      .ph-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .ph-tile { border-radius: 14px; padding: 9px 11px; font-size: 0.78rem; font-weight: 700; color: rgba(255,255,255,0.85); }
+      .ph-tile b { display: block; font-size: 1.02rem; color: #fff; margin-top: 1px; }
+      .ph-tile.t1 { background: linear-gradient(135deg, #1d4ed8, #2563eb); }
+      .ph-tile.t2 { background: linear-gradient(135deg, #0e7490, #0891b2); }
+      .ph-tile.t3 { background: linear-gradient(135deg, #b45309, #f59e0b); }
+      .ph-tile.t4 { background: linear-gradient(135deg, #6d28d9, #8b5cf6); }
+      .ph-hours { display: flex; justify-content: space-between; margin-top: 12px; padding: 10px 6px 2px; border-top: 1px solid rgba(255,255,255,0.08); }
+      .ph-hour { text-align: center; font-size: 0.72rem; color: var(--muted); font-weight: 700; }
+      .ph-hour b { display: block; color: var(--text); font-size: 0.9rem; margin-top: 2px; }
+      .ph-hour .ic { font-size: 1rem; }
+
+      /* ---------- Pobieranie ---------- */
+      .dl-list { display: flex; flex-direction: column; gap: 16px; }
+      .dl-card {
+        background: var(--card); border: 1px solid var(--card-line);
+        border-radius: var(--radius); padding: 20px;
+        position: relative;
+      }
+      .dl-card.recommended {
+        border: 2px solid var(--green);
+        box-shadow: 0 12px 34px rgba(34, 197, 94, 0.18);
+      }
+      .dl-card.recommended.ios { border-color: var(--sky); box-shadow: 0 12px 34px rgba(56, 189, 248, 0.18); }
+      .rec-badge {
+        display: none;
+        position: absolute; top: -13px; left: 18px;
+        background: linear-gradient(135deg, #16a34a, #22c55e); color: #04150a;
+        font-weight: 900; font-size: 0.8rem; padding: 4px 12px; border-radius: 999px;
+      }
+      .dl-card.recommended .rec-badge { display: inline-block; }
+      .dl-card.recommended.ios .rec-badge { background: linear-gradient(135deg, #0284c7, #38bdf8); color: #03141f; }
+      .dl-btn {
+        display: flex; align-items: center; justify-content: center; gap: 10px;
+        min-height: 60px; padding: 14px 20px; border-radius: 16px;
+        font-size: 1.18rem; font-weight: 900; text-decoration: none; text-align: center;
+      }
+      .dl-btn .emoji { font-size: 1.5rem; line-height: 1; }
+      .btn-android { background: linear-gradient(135deg, #16a34a, #4ade80); color: #04150a; }
+      .btn-ios { background: linear-gradient(135deg, #1e293b, #334155); color: #fff; border: 1px solid rgba(255,255,255,0.2); }
+      .btn-web { background: linear-gradient(135deg, #1d4ed8, #38bdf8); color: #04121f; }
+      .dl-note { color: var(--muted); margin: 12px 2px 0; font-size: 0.96rem; }
+      .dl-counter-note {
+        margin: 14px 2px 0; padding: 12px 14px;
+        background: rgba(56, 189, 248, 0.08);
+        border: 1px solid rgba(56, 189, 248, 0.25);
+        border-radius: 14px; font-size: 0.96rem; color: var(--text);
+      }
+
+      /* ---------- Panel „Pobieranie nie wystartowało?” ---------- */
+      .dl-help {
+        margin-top: 14px; padding: 16px;
+        background: rgba(34, 197, 94, 0.07);
+        border: 1px solid rgba(34, 197, 94, 0.35);
+        border-radius: 14px;
+      }
+      .dl-help[hidden] { display: none; }
+      .dl-help-title { margin: 0 0 8px; font-weight: 900; font-size: 1.02rem; }
+      .dl-help-steps { margin: 0 0 14px; padding-left: 22px; color: var(--muted); font-size: 0.97rem; }
+      .dl-help-steps li { padding: 2px 0; }
+      .dl-help-steps li::marker { color: #4ade80; font-weight: 900; }
+      .copy-btn {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        width: 100%; min-height: 52px; padding: 12px 16px;
+        border: none; border-radius: 12px; cursor: pointer;
+        background: linear-gradient(135deg, #0284c7, #38bdf8); color: #03141f;
+        font-family: inherit; font-size: 1.02rem; font-weight: 900;
+      }
+      .copy-field {
+        width: 100%; margin-top: 10px; padding: 11px 12px;
+        background: rgba(0, 0, 0, 0.35); color: var(--text);
+        border: 1px solid var(--card-line); border-radius: 10px;
+        font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8rem;
+      }
+      .copy-hint { margin: 8px 2px 0; color: #fde68a; font-size: 0.92rem; font-weight: 700; }
+      .dl-help-alt { margin: 12px 2px 0; font-size: 0.9rem; }
+      .dl-help-alt a { color: var(--muted); text-decoration: underline; }
+      .install-steps { margin: 14px 0 0; padding: 0; list-style: none; counter-reset: step; }
+      .install-steps li {
+        counter-increment: step; display: flex; gap: 10px; align-items: flex-start;
+        padding: 6px 0; font-size: 0.97rem; text-align: left;
+      }
+      .install-steps .step-text { flex: 1 1 auto; min-width: 0; }
+      .install-steps li::before {
+        content: counter(step);
+        flex: none; width: 24px; height: 24px; border-radius: 50%;
+        background: rgba(74, 222, 128, 0.18); color: #4ade80;
+        font-weight: 900; font-size: 0.82rem;
+        display: inline-flex; align-items: center; justify-content: center; margin-top: 1px;
+      }
+
+      /* ---------- Funkcje ---------- */
+      .feat-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+      @media (min-width: 620px) { .feat-grid { grid-template-columns: 1fr 1fr; } }
+      @media (min-width: 960px) { .feat-grid { grid-template-columns: 1fr 1fr 1fr; } }
+      .feat {
+        border-radius: var(--radius); padding: 18px;
+        border: 1px solid var(--card-line);
+        background: var(--card);
+      }
+      .feat .f-ic {
+        width: 46px; height: 46px; border-radius: 14px;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 1.35rem; margin-bottom: 10px;
+      }
+      .feat h3 { margin: 0 0 4px; font-size: 1.05rem; font-weight: 800; }
+      .feat p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+      .g-blue { background: linear-gradient(135deg, rgba(59,130,246,.28), rgba(59,130,246,.08)); }
+      .g-sky { background: linear-gradient(135deg, rgba(56,189,248,.28), rgba(56,189,248,.08)); }
+      .g-green { background: linear-gradient(135deg, rgba(34,197,94,.28), rgba(34,197,94,.08)); }
+      .g-orange { background: linear-gradient(135deg, rgba(251,146,60,.30), rgba(251,146,60,.08)); }
+      .g-violet { background: linear-gradient(135deg, rgba(167,139,250,.30), rgba(167,139,250,.08)); }
+      .g-pink { background: linear-gradient(135deg, rgba(244,114,182,.28), rgba(244,114,182,.08)); }
+
+      /* ---------- Aktualizacje ---------- */
+      .rel-list { display: flex; flex-direction: column; gap: 12px; }
+      .rel {
+        background: var(--card); border: 1px solid var(--card-line);
+        border-radius: var(--radius); padding: 18px 20px;
+      }
+      .rel.latest { border: 2px solid var(--orange); }
+      .rel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
+      .rel-ver { font-size: 1.2rem; font-weight: 900; }
+      .rel-date { color: var(--muted); font-weight: 700; font-size: 0.9rem; }
+      .badge-new {
+        background: linear-gradient(135deg, #ea580c, #fb923c); color: #1c0d02;
+        font-size: 0.78rem; font-weight: 900; padding: 3px 11px; border-radius: 999px;
+      }
+      .rel ul { margin: 0; padding-left: 20px; color: var(--muted); }
+      .rel li { padding: 2px 0; }
+      .rel li::marker { color: var(--orange); }
+      .rel-tabs {
+        display: flex; gap: 6px; padding: 6px; margin: 0 0 16px;
+        background: var(--bg-soft); border: 1px solid var(--card-line);
+        border-radius: 999px;
+      }
+      .rel-tab {
+        flex: 1 1 0; min-height: 48px; padding: 10px 14px;
+        border: none; border-radius: 999px; cursor: pointer;
+        background: transparent; color: var(--muted);
+        font-family: inherit; font-size: 1rem; font-weight: 900;
+      }
+      .rel-tab.active {
+        background: linear-gradient(135deg, #1d4ed8, #38bdf8); color: #04121f;
+        box-shadow: 0 8px 22px rgba(56, 189, 248, 0.25);
+      }
+      .rel-tab.tab-fixes.active {
+        background: linear-gradient(135deg, #ea580c, #fb923c); color: #1c0d02;
+        box-shadow: 0 8px 22px rgba(251, 146, 60, 0.25);
+      }
+      .rel-tab.tab-web.active {
+        background: linear-gradient(135deg, #7c3aed, #a78bfa); color: #160b2e;
+        box-shadow: 0 8px 22px rgba(167, 139, 250, 0.28);
+      }
+      .rel-tab:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+      .rel-panel[hidden] { display: none; }
+      @media (max-width: 560px) {
+        .rel-tabs { border-radius: 28px; }
+        .rel-tab { font-size: 0.86rem; line-height: 1.2; padding: 8px 6px; min-height: 52px; }
+      }
+      /* Starsze wpisy schowane pod przyciskiem rozwijanym — domyślnie widać
+         tylko 3 najnowsze w każdej zakładce. */
+      .rel-more { display: flex; flex-direction: column; gap: 12px; }
+      .rel-more[hidden] { display: none; }
+      .rel-more-btn {
+        display: flex; align-items: center; justify-content: center; gap: 10px;
+        width: 100%; min-height: 52px; padding: 12px 18px;
+        background: var(--bg-soft); color: var(--text);
+        border: 1px solid var(--card-line); border-radius: 999px;
+        font-family: inherit; font-size: 1rem; font-weight: 900; cursor: pointer;
+      }
+      .rel-more-btn:hover { border-color: var(--sky); }
+      .rel-more-btn:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+      .rel-more-btn .chev {
+        flex: none; color: var(--sky); font-size: 0.9rem; line-height: 1;
+        transition: transform 0.2s ease;
+      }
+      .rel-more-btn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+      @media (prefers-reduced-motion: reduce) {
+        .rel-more-btn .chev { transition: none; }
+      }
+
+      /* ---------- Wkrótce / stopka ---------- */
+      .soon {
+        background: linear-gradient(120deg, rgba(30,58,138,.55), rgba(20,83,45,.55));
+        border: 1px solid var(--card-line); border-radius: var(--radius);
+        padding: 22px; display: flex; gap: 16px; align-items: flex-start;
+      }
+      .soon .s-ic { font-size: 2rem; line-height: 1.1; }
+      .soon h3 { margin: 0 0 4px; font-size: 1.15rem; font-weight: 900; }
+      .soon p { margin: 0; color: var(--muted); }
+      .contact {
+        background: linear-gradient(120deg, rgba(120,53,15,.45), rgba(88,28,135,.45));
+        border: 1px solid var(--card-line); border-radius: var(--radius);
+        padding: 26px 22px; text-align: center;
+      }
+      .contact h3 { margin: 0 0 8px; font-size: clamp(1.25rem, 4.5vw, 1.6rem); font-weight: 900; }
+      .contact p { margin: 0 auto 18px; color: var(--muted); max-width: 38rem; }
+      .contact-btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        min-height: 52px; padding: 13px 24px; border-radius: 999px;
+        background: linear-gradient(135deg, #ea580c, #fbbf24); color: #1c0d02;
+        border: none; cursor: pointer; font-family: inherit;
+        font-weight: 900; font-size: 1.02rem; text-decoration: none;
+        overflow-wrap: anywhere;
+      }
+      /* ---------- Formularz kontaktowy (okienko) ---------- */
+      .modal-backdrop {
+        position: fixed; inset: 0; z-index: 90;
+        display: flex; align-items: center; justify-content: center;
+        padding: 16px;
+        padding-bottom: max(16px, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        background: rgba(5, 7, 15, 0.78);
+        backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      }
+      .modal-backdrop[hidden] { display: none; }
+      .modal-card {
+        position: relative; width: 100%; max-width: 480px;
+        max-height: calc(100dvh - 32px); overflow-y: auto;
+        background: linear-gradient(150deg, #1d1745 0%, var(--card) 55%, #2a1538 100%);
+        border: 1px solid var(--card-line); border-radius: 24px;
+        padding: 26px 22px 22px;
+        box-shadow: 0 30px 70px rgba(0, 0, 0, 0.6);
+      }
+      .modal-card h3 {
+        margin: 0 44px 18px 0; font-size: 1.35rem; font-weight: 900; line-height: 1.25;
+      }
+      .modal-close {
+        position: absolute; top: 14px; right: 14px;
+        width: 40px; height: 40px; min-height: 40px; padding: 0;
+        display: flex; align-items: center; justify-content: center;
+        border: 1px solid var(--card-line); border-radius: 50%;
+        background: rgba(255, 255, 255, 0.06); color: var(--text);
+        font-family: inherit; font-size: 1.05rem; font-weight: 900; cursor: pointer;
+      }
+      .modal-close:focus-visible, .form-send:focus-visible,
+      .form-field input:focus-visible, .form-field textarea:focus-visible {
+        outline: 2px solid var(--sky); outline-offset: 2px;
+      }
+      .form-field { margin: 0 0 14px; text-align: left; }
+      .form-field label {
+        display: block; margin: 0 0 6px;
+        font-weight: 800; font-size: 0.95rem; color: var(--text);
+      }
+      .form-field input, .form-field textarea {
+        width: 100%; padding: 12px 14px;
+        background: rgba(5, 7, 15, 0.55); color: var(--text);
+        border: 1px solid var(--card-line); border-radius: 14px;
+        font-family: inherit; font-size: 1rem; line-height: 1.45;
+      }
+      .form-field textarea { min-height: 128px; resize: vertical; }
+      .form-field input::placeholder, .form-field textarea::placeholder { color: var(--muted); }
+      .form-honey { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+      .form-send {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        width: 100%; min-height: 54px; padding: 13px 24px; margin-top: 4px;
+        border: none; border-radius: 999px; cursor: pointer;
+        background: linear-gradient(135deg, #ea580c, #fbbf24); color: #1c0d02;
+        font-family: inherit; font-weight: 900; font-size: 1.05rem;
+      }
+      .form-send[disabled] { opacity: 0.65; cursor: wait; }
+      .form-status { margin: 14px 0 0; font-weight: 800; text-align: center; }
+      .form-status[hidden] { display: none; }
+      .form-status.ok { color: #4ade80; }
+      .form-status.err { color: #fca5a5; }
+      body.modal-open { overflow: hidden; }
+      .contact-btn:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+      .contact .contact-note { margin: 12px auto 0; font-size: 0.85rem; }
+      footer {
+        margin-top: 44px; padding: 26px 0 10px;
+        border-top: 1px solid var(--card-line);
+        color: var(--muted); font-size: 0.92rem; text-align: center;
+      }
+      footer p { margin: 4px 0; }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Tło strony jak w aplikacji: granat z fioletowo-niebieską poświatą,
+         warstwa dekoracyjna za całą treścią (paralaksa w skrypcie na dole). -->
+    <div class="app-bg" id="app-bg" aria-hidden="true"></div>
+    <!-- Widoczny stan ładowania: pokazuje się od razu, znika po wyrenderowaniu
+         treści (ostatni skrypt strony). Jeśli po 8 s treść nadal się nie
+         wyrenderowała, watchdog poniżej odsłania tekst awaryjny PL/EN/UA. -->
+    <div id="page-loading" role="status" aria-live="polite">
+      <div class="page-loading-box">
+        <div class="page-loading-spinner" aria-hidden="true"></div>
+        <p id="page-loading-text">Ładowanie strony Pogoda…</p>
+        <p id="page-loading-fallback" hidden>Strona ładuje się dłużej niż zwykle. Odśwież stronę lub otwórz link bezpośrednio w przeglądarce (Safari/Chrome).<br />The page is taking longer than usual. Refresh or open the link directly in your browser (Safari/Chrome).<br />Сторінка завантажується довше, ніж зазвичай. Онови сторінку або відкрий посилання безпосередньо в браузері (Safari/Chrome).</p>
+      </div>
+    </div>
+    <noscript><style>#page-loading { display: none !important; }</style></noscript>
+    <script>
+      // Watchdog ładowania — niezależny od reszty inicjalizacji: ustawia język
+      // komunikatu i po 8 s pokazuje tekst awaryjny, jeśli treść się nie
+      // wyrenderowała. Sam jest w try/catch, więc nie może niczego zatrzymać.
+      (function () {
+        try {
+          window.__pogodaPageRendered = false;
+          var lang = null;
+          try { lang = window.safeStorage ? window.safeStorage.getItem("pogoda-strona-lang") : null; } catch (e) { lang = null; }
+          if (lang !== "pl" && lang !== "en" && lang !== "uk") {
+            var navLang = (navigator.language || "").toLowerCase();
+            lang = navLang.indexOf("uk") === 0 ? "uk" : navLang.indexOf("en") === 0 ? "en" : "pl";
+          }
+          var text = document.getElementById("page-loading-text");
+          if (text) text.textContent = lang === "en" ? "Loading the Pogoda page…" : lang === "uk" ? "Завантаження сторінки Pogoda…" : "Ładowanie strony Pogoda…";
+          window.__pogodaLoadingTimer = setTimeout(function () {
+            try {
+              if (window.__pogodaPageRendered) return;
+              var fallback = document.getElementById("page-loading-fallback");
+              if (fallback) fallback.hidden = false;
+            } catch (e) { /* komunikat awaryjny jest dodatkiem, nie warunkiem */ }
+          }, 8000);
+        } catch (e) { /* ładowanie strony toczy się dalej bez watchdoga */ }
+      })();
+    </script>
+    <div class="lang-switch" role="group" aria-label="Wybór języka / Language / Вибір мови">
+      <button type="button" class="lang-btn active" id="lang-pl" aria-pressed="true">PL</button>
+      <button type="button" class="lang-btn" id="lang-en" aria-pressed="false">EN</button>
+      <button type="button" class="lang-btn" id="lang-uk" aria-pressed="false">UA</button>
+    </div>
+    <div class="wrap">
+
+      <!-- ===== Nagłówek ===== -->
+      <header class="hero">
+        <div class="hero-grid">
+          <div>
+            <div class="app-head">
+              <img class="app-icon" src="data:image/jpeg;base64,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" alt="Ikona aplikacji Pogoda — chmurka ze słońcem i deszczem" data-i18n-alt="appIconAlt" width="84" height="84" />
+              <div>
+                <h1 class="app-name">Pogoda</h1>
+                <div class="app-ver" data-i18n="appVer">Wersja 1.18 • na Androida i iPhone'a</div>
+              </div>
+            </div>
+            <p class="tagline" data-i18n="tagline">Dokładna pogoda tam, gdzie jesteś</p>
+            <p class="lead" data-i18n="lead">Aplikacja pokazuje pogodę <strong>dokładnie w Twoim miejscu</strong> dzięki GPS: aktualne warunki, <strong>prognozę godzinną i na 7 dni</strong>, animowany wschód i zachód słońca oraz odliczanie do polskich świąt. Tło aplikacji samo zmienia się wraz z pogodą — pada deszcz, sypie śnieg albo świecą gwiazdki.</p>
+            <div class="hero-cta">
+              <a class="chip-link chip-android" href="#pobierz" data-i18n="chipDownload">⬇ Pobierz aplikację</a>
+              <a class="chip-link chip-ghost" href="#nowosci" id="chip-whats-new" data-i18n="chipWhatsNew">Co nowego w 1.18?</a>
+            </div>
+          </div>
+
+          <!-- ===== Podgląd aplikacji ===== -->
+          <div class="phone-stage" aria-label="Podgląd wyglądu aplikacji Pogoda" data-i18n-aria="phonePreviewAria">
+            <div class="phone-fx-wrap">
+            <div class="phone">
+              <div class="phone-screen">
+                <div class="phone-notch"></div>
+                <div class="ph-loc"><span data-i18n="phLoc">📍 Moja lokalizacja</span><b>Zebrzydowice</b></div>
+                <div class="ph-temp">5°</div>
+                <div class="ph-cond" data-i18n="phCond">🌧 Lekki deszcz</div>
+                <div class="ph-banner"><span id="ph-banner-title">🎄 Do Wigilii zostało</span><span class="ph-count" id="ph-countdown">…</span></div>
+                <div class="ph-grid">
+                  <div class="ph-tile t1"><span data-i18n="tileFeels">🌡 Odczuwalna</span><b>3°</b></div>
+                  <div class="ph-tile t2"><span data-i18n="tileHumidity">💧 Wilgotność</span><b>87%</b></div>
+                  <div class="ph-tile t3"><span data-i18n="tileWind">💨 Wiatr</span><b>14 km/h</b></div>
+                  <div class="ph-tile t4"><span data-i18n="tileUv">☀️ Indeks UV</span><b>0</b></div>
+                </div>
+                <div class="ph-hours">
+                  <div class="ph-hour"><span data-i18n="phNow">Teraz</span><span class="ic">🌧</span><b>5°</b></div>
+                  <div class="ph-hour">10:00<span class="ic">🌧</span><b>5°</b></div>
+                  <div class="ph-hour">11:00<span class="ic">🌦</span><b>6°</b></div>
+                  <div class="ph-hour">12:00<span class="ic">⛅</span><b>7°</b></div>
+                  <div class="ph-hour">13:00<span class="ic">🌥</span><b>7°</b></div>
+                </div>
+              </div>
+            </div>
+            <canvas id="phone-fx" aria-hidden="true"></canvas>
+            </div>
+            <p class="fx-caption" id="fx-caption">❄️ Efekt: śnieg — przy następnej wizycie inny</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- ===== Pobierz aplikację ===== -->
+      <section id="pobierz">
+        <h2 data-i18n="dlTitle">Pobierz aplikację</h2>
+        <p class="section-sub" data-i18n="dlSub">Wybierz wersję dla swojego telefonu — instalacja zajmuje chwilę.</p>
+        <div class="dl-list" id="dl-list">
+
+          <div class="dl-card" id="card-android">
+            <span class="rec-badge" data-i18n="recBadge">Polecane dla Twojego telefonu</span>
+            <a class="dl-btn btn-android" id="btn-download-android" href="https://muse.ai/files/707885629064323/1524000922925452/o7rx05g10dmesxqnzriir7e4/Pogoda.apk" target="_blank" rel="noopener"><span class="emoji">📱</span><span data-i18n="btnAndroid">Pobierz na Androida</span></a>
+            <p class="dl-note" data-i18n="dlNoteAndroid">Wersja 1.18 • Android 7.0+ • aktualizacje same w aplikacji</p>
+            <p class="dl-counter-note" data-i18n="counterNote">📥 Licznik pobrań ruszy wraz z publikacją w Google Play — będzie pokazywał prawdziwą liczbę instalacji.</p>
+            <div class="dl-help" id="dl-help" hidden>
+              <p class="dl-help-title" data-i18n="helpTitle">Pobierz aplikację w 2 krokach:</p>
+              <ol class="dl-help-steps">
+                <li data-i18n="helpStep1">Kliknij „Kopiuj link”.</li>
+                <li data-i18n="helpStep2">Otwórz nową kartę (＋ u góry przeglądarki), wklej link w pasek adresu i zatwierdź — pobieranie wystartuje od razu.</li>
+              </ol>
+              <button type="button" class="copy-btn" id="btn-copy-link" data-i18n="copyBtn">📋 Kopiuj link do pobrania</button>
+              <input class="copy-field" id="apk-link-field" type="text" readonly value="https://muse.ai/files/707885629064323/1524000922925452/o7rx05g10dmesxqnzriir7e4/Pogoda.apk" aria-label="Adres pliku aplikacji do skopiowania" data-i18n-aria="apkFieldAria" />
+              <p class="copy-hint" id="copy-hint" hidden data-i18n="copyHint">Adres jest zaznaczony — przytrzymaj go i wybierz „Kopiuj”.</p>
+              <p class="dl-help-alt"><a href="https://muse.ai/files/707885629064323/1524000922925452/o7rx05g10dmesxqnzriir7e4/Pogoda.apk" target="_blank" rel="noopener" data-i18n="helpAltLink">Otwórz link w nowej karcie</a></p>
+            </div>
+            <ol class="install-steps">
+              <li><span class="step-text" data-i18n="inst1">Kliknij przycisk powyżej i postępuj według panelu: skopiuj link i wklej go w nowej karcie.</span></li>
+              <li><span class="step-text" data-i18n="inst2">Otwórz pobrany plik <strong>Pogoda.apk</strong>.</span></li>
+              <li><span class="step-text" data-i18n="inst3">Jeśli telefon zapyta — zezwól na instalowanie z tego źródła.</span></li>
+              <li><span class="step-text" data-i18n="inst4">Po instalacji otwórz aplikację i kliknij <strong>„Zezwól”</strong> na lokalizację — pogoda pokaże się dokładnie u Ciebie.</span></li>
+            </ol>
+          </div>
+
+          <div class="dl-card" id="card-ios">
+            <span class="rec-badge" data-i18n="recBadge">Polecane dla Twojego telefonu</span>
+            <a class="dl-btn btn-ios" href="https://mrjackpl.github.io/Pogoda/" target="_blank" rel="noopener"><span class="emoji">🍎</span><span data-i18n="btnIos">Wersja na iPhone'a</span></a>
+            <p class="dl-note" data-i18n="iosNote">Na iPhonie: otwórz w Safari → Udostępnij → Do ekranu początkowego — Pogoda doda się jak aplikacja.</p>
+          </div>
+
+          <div class="dl-card" id="card-web">
+            <a class="dl-btn btn-web" href="https://mrjackpl.github.io/Pogoda/" target="_blank" rel="noopener"><span class="emoji">🌐</span><span data-i18n="btnWeb">Otwórz w przeglądarce</span></a>
+            <p class="dl-note" data-i18n="webNote">Bez instalowania — ta sama pogoda na komputerze i każdym telefonie.</p>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ===== Funkcje ===== -->
+      <section id="funkcje">
+        <h2 data-i18n="featTitle">Co potrafi Pogoda?</h2>
+        <p class="section-sub" data-i18n="featSub">Wszystko, co chcesz wiedzieć o pogodzie — na jednym ekranie.</p>
+        <div class="feat-grid">
+          <div class="feat"><div class="f-ic g-blue">📍</div><h3 data-i18n="f1t">Pogoda z GPS</h3><p data-i18n="f1p">Dokładnie w Twoim miejscu — aplikacja sama znajduje Twoją lokalizację. Możesz też wyszukać dowolną miejscowość.</p></div>
+          <div class="feat"><div class="f-ic g-sky">🌡</div><h3 data-i18n="f2t">Pełne dane pogodowe</h3><p data-i18n="f2p">Temperatura i odczuwalna, wilgotność, ciśnienie, wiatr, opady, indeks UV, widoczność i jakość powietrza.</p></div>
+          <div class="feat"><div class="f-ic g-green">🕐</div><h3 data-i18n="f3t">Prognoza godzinowa i 7-dniowa</h3><p data-i18n="f3p">Godzina po godzinie na dziś oraz cały tydzień do przodu — planuj bez niespodzianek.</p></div>
+          <div class="feat"><div class="f-ic g-violet">🌧</div><h3 data-i18n="f4t">Tło reagujące na pogodę</h3><p data-i18n="f4p">Za oknem pada? W aplikacji też: deszcz, śnieg, chmury, słoneczna poświata, a nocą gwiazdki.</p></div>
+          <div class="feat"><div class="f-ic g-orange">🌅</div><h3 data-i18n="f5t">Wschód i zachód słońca</h3><p data-i18n="f5p">Animowany łuk słońca pokazuje, gdzie jest słońce właśnie teraz; nocą pojawia się księżyc i gwiazdki.</p></div>
+          <div class="feat"><div class="f-ic g-pink">🎄</div><h3 data-i18n="f6t">Odliczanie do świąt</h3><p data-i18n="f6p">Baner z żywym licznikiem do kolejnych polskich świąt: Wigilii, Bożego Narodzenia, Nowego Roku i Trzech Króli.</p></div>
+          <div class="feat"><div class="f-ic g-sky">🇵🇱</div><h3 data-i18n="f7t">Polski, angielski i ukraiński</h3><p data-i18n="f7p">Cały interfejs przełączysz jednym przyciskiem PL/EN/UA w prawym górnym rogu.</p></div>
+          <div class="feat"><div class="f-ic g-green">🧩</div><h3 data-i18n="f8t">Kafelki po Twojemu</h3><p data-i18n="f8p">Przytrzymaj kafelek i przeciągnij go w inne miejsce — układ zapamięta się na stałe.</p></div>
+          <div class="feat"><div class="f-ic g-violet">🔄</div><h3 data-i18n="f9t">Automatyczne aktualizacje</h3><p data-i18n="f9p">Na Androidzie nowe wersje pokazują się same u góry ekranu — pobierasz i instalujesz jednym dotknięciem.</p></div>
+          <div class="feat"><div class="f-ic g-blue">🧭</div><h3 data-i18n="f10t">Kompas na żywo</h3><p data-i18n="f10p">Róża wiatrów obraca się z Tobą i pokazuje, skąd wieje wiatr.</p></div>
+          <div class="feat"><div class="f-ic g-sky">❄️</div><h3 data-i18n="f11t">Tło z głębią</h3><p data-i18n="f11p">Płatki-kryształy i paralaksa przy przewijaniu.</p></div>
+          <div class="feat"><div class="f-ic g-violet">🌙</div><h3 data-i18n="f12t">Słońce, Księżyc i chmury</h3><p data-i18n="f12p">Wysokość słońca, odległość od Ziemi, faza Księżyca i podstawa chmur.</p></div>
+        </div>
+      </section>
+
+      <!-- ===== Co nowego ===== -->
+      <section id="nowosci">
+        <h2 data-i18n="relTitle">Co nowego — aktualizacje</h2>
+        <p class="section-sub" data-i18n="relSub">Aplikacja rozwija się cały czas. Oto historia wersji, od najnowszej:</p>
+        <div class="rel-tabs" role="tablist" aria-label="Aktualizacje główne, poprawki i aktualizacje strony www" data-i18n-aria="relTabsAria">
+          <button type="button" class="rel-tab active" id="tab-main" role="tab" aria-selected="true" aria-controls="panel-main" data-i18n="tabMain">Aktualizacje główne</button>
+          <button type="button" class="rel-tab tab-fixes" id="tab-fixes" role="tab" aria-selected="false" aria-controls="panel-fixes" tabindex="-1" data-i18n="tabFixes">Poprawki</button>
+          <button type="button" class="rel-tab tab-web" id="tab-web" role="tab" aria-selected="false" aria-controls="panel-web" tabindex="-1" data-i18n="tabWeb">Aktualizacje strony www</button>
+        </div>
+        <div class="rel-panel" id="panel-main" role="tabpanel" aria-labelledby="tab-main">
+        <div class="rel-list">
+
+
+          <article class="rel latest">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver118">Wersja 1.18</span><span class="badge-new" data-i18n="badgeNew">Najnowsza</span><span class="rel-date" data-i18n="dateDec14">14 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r118a">Zakładki miejscowości — pierwsza to zawsze Twoja lokalizacja GPS, pozostałe przypisujesz sam; zapisaną zakładkę usuniesz długim przytrzymaniem.</li>
+              <li data-i18n="r118b">Zakładki zakresu prognozy: Godziny / Dni (14 dni) / Tygodnie / Miesiące / Lata — miesiące i lata to średnie klimatyczne z 10 lat.</li>
+              <li data-i18n="r118c">Kompaktowa wyszukiwarka miejscowości i niższy baner świąteczny.</li>
+              <li data-i18n="r118d">Odświeżanie przeciągnięciem palcem w dół.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver117">Wersja 1.17</span><span class="rel-date" data-i18n="dateDec12">12 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r117a">Nowy język — ukraiński! Aplikacja i ta strona są teraz po polsku, angielsku i ukraińsku (PL/EN/UA) — przełącznik w prawym górnym rogu.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver116">Wersja 1.16</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r116a">Tło z paralaksą — przy przewijaniu śnieg, deszcz i gwiazdki przesuwają się wolniej niż treść; płatki śniegu-kryształy; animacje w kafelkach (termometr, kropla wilgotności, zegar ciśnienia, linie wiatru…); cztery nowe kafelki: wysokość n.p.m., wysokość chmur, słońce z odległością od Ziemi i faza Księżyca.</li>
+            </ul>
+          </article>
+
+          <div class="rel-more" id="more-main" hidden>
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver115">Wersja 1.15</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r115a">Kafelek kompasu na żywo zamiast kafelka słońca — róża wiatrów obraca się, gdy się obracasz, ze znacznikiem kierunku wiatru; równiejsze odstępy na ekranie głównym; lekko niższy baner świąteczny.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver114">Wersja 1.14</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r114a">Przełącznik języka PL/EN — cała aplikacja po polsku albo po angielsku.</li>
+              <li data-i18n="r114b">Kafelki można przytrzymać i przeciągać, by układać je po swojemu — kolejność jest zapamiętywana.</li>
+              <li data-i18n="r114c">Ciaśniejsze, równe odstępy na ekranie głównym.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver113">Wersja 1.13</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r113a">Baner świąteczny można przesuwać palcem między świętami.</li>
+              <li data-i18n="r113b">Dotykalne kropki wyboru święta pod banerem.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver112">Wersja 1.12</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r112a">Duży baner z odliczaniem do kolejnych polskich świąt (Wigilia, Boże Narodzenie, Nowy Rok, Trzech Króli) z żywym licznikiem co sekundę.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver111">Wersja 1.11</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r111a">Kafelek „Wschód i zachód” z animowanym łukiem słońca — nocą księżyc i gwiazdki.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver110">Wersja 1.10</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r110a">Kompaktowa wyszukiwarka miejscowości.</li>
+              <li data-i18n="r110b">Małe przyciski „Moja lokalizacja” oraz „Odśwież” pod wyszukiwarką.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver19">Wersja 1.9</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r19a">Pewniejsze pobieranie aktualizacji — instalator otwiera się sam po pobraniu.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver18">Wersja 1.8</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r18a">Ręczne „Sprawdź aktualizacje” zawsze pokazuje dostępną aktualizację.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver17">Wersja 1.7</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r17a">Linia „Dane zaktualizowane” z godziną ostatniego odświeżenia.</li>
+              <li data-i18n="r17b">Wyraźniejszy deszcz w tle aplikacji.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver16">Wersja 1.6</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r16a">Niezawodne sprawdzanie aktualizacji.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver15">Wersja 1.5</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r15a">Odświeżanie przesunięciem palcem w dół oraz przycisk „Odśwież”.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver14">Wersja 1.4</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r14a">Efekty pogodowe w tle całej aplikacji: deszcz, śnieg, gwiazdki, chmury i słoneczna poświata.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver13">Wersja 1.3</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r13a">Automatyczne aktualizacje w aplikacji — nowe wersje pokazują się same u góry ekranu.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver12">Wersja 1.2</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r12a">Świąteczne akcenty i odliczanie do świąt.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver11">Wersja 1.1</span><span class="rel-date" data-i18n="dateDec10">10 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r11a">Pierwsza stabilna wersja aplikacji na Androida.</li>
+            </ul>
+          </article>
+          </div>
+          <button type="button" class="rel-more-btn" id="btn-more-main" aria-expanded="false" aria-controls="more-main"><span data-i18n="showEarlierMain">Pokaż wcześniejsze aktualizacje</span><span class="chev" aria-hidden="true">▾</span></button>
+
+        </div>
+        </div>
+        <div class="rel-panel" id="panel-fixes" role="tabpanel" aria-labelledby="tab-fixes" hidden>
+        <div class="rel-list">
+
+          <article class="rel latest">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver1163">Wersja 1.16.3</span><span class="badge-new" data-i18n="badgeNew">Najnowsza</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r1163a">Większe animacje kafelków, które wypełniają kafelki — kafelki nadal równej wysokości i bez pustej przestrzeni.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver1162">Wersja 1.16.2</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r1162a">Kafelki naprawdę ucięte: animacja tuż pod podpisem, kompaktowy tekst i równe wysokości bez pustej przestrzeni.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver1161">Wersja 1.16.1</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r1161a">Kafelki są niższe i wszystkie równej wysokości — bez pustej przestrzeni pod animacjami.</li>
+            </ul>
+          </article>
+
+          <div class="rel-more" id="more-fixes" hidden>
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="ver1151">Wersja 1.15.1</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="r1151a">Poprawka układu kafelka kompasu — nazwa kierunku mieści się teraz w kafelku, a wszystkie kafelki mają równe wysokości.</li>
+            </ul>
+          </article>
+          </div>
+          <button type="button" class="rel-more-btn" id="btn-more-fixes" aria-expanded="false" aria-controls="more-fixes"><span data-i18n="showEarlierFixes">Pokaż wcześniejsze poprawki</span><span class="chev" aria-hidden="true">▾</span></button>
+
+        </div>
+        </div>
+        <div class="rel-panel" id="panel-web" role="tabpanel" aria-labelledby="tab-web" hidden>
+        <div class="rel-list">
+
+          <article class="rel latest">
+            <div class="rel-head"><span class="rel-ver" data-i18n="webFormT">Formularz kontaktowy</span><span class="badge-new" data-i18n="badgeNew">Najnowsza</span><span class="rel-date" data-i18n="dateDec18">18 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="webFormA">Dodany formularz kontaktowy w okienku na stronie — po naciśnięciu „Napisz do nas” wiadomość wyślesz prosto ze strony, bez aplikacji poczty na telefonie.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="webContactT">Sekcja kontaktu</span><span class="rel-date" data-i18n="dateDec14">14 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="webContactA">Na stronie pojawiła się sekcja „Masz pomysł na nową funkcję?” z przyciskiem „Napisz do nas” — pomysły i zgłoszenia problemów w jednym miejscu.</li>
+            </ul>
+          </article>
+
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="webUaT">Język ukraiński</span><span class="rel-date" data-i18n="dateDec12">12 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="webUaA">Strona jest teraz po polsku, angielsku i ukraińsku (PL/EN/UA) — język przełączysz przyciskiem w prawym górnym rogu.</li>
+            </ul>
+          </article>
+
+          <div class="rel-more" id="more-web" hidden>
+          <article class="rel">
+            <div class="rel-head"><span class="rel-ver" data-i18n="webTabsT">Zakładki aktualizacji</span><span class="rel-date" data-i18n="dateDec11">11 grudnia 2026</span></div>
+            <ul>
+              <li data-i18n="webTabsA">Historia wersji w zakładkach: aktualizacje główne i poprawki przełączane na tej samej stronie, z trzema najnowszymi wpisami i rozwijanymi starszymi.</li>
+            </ul>
+          </article>
+          </div>
+          <button type="button" class="rel-more-btn" id="btn-more-web" aria-expanded="false" aria-controls="more-web"><span data-i18n="showEarlierWeb">Pokaż wcześniejsze aktualizacje strony</span><span class="chev" aria-hidden="true">▾</span></button>
+
+        </div>
+        </div>
+      </section>
+
+      <!-- ===== Wkrótce ===== -->
+      <section>
+        <div class="soon">
+          <div class="s-ic">🛒</div>
+          <div>
+            <h3 data-i18n="soonTitle">Wkrótce w Google Play</h3>
+            <p data-i18n="soonText">Aplikacja zmierza do sklepu Google Play — wkrótce pobierzesz ją bezpośrednio ze sklepu, tak jak inne aplikacje. Do tego czasu korzystaj z przycisku pobierania powyżej — działa tak samo dobrze.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Kontakt / pomysły ===== -->
+      <section id="kontakt">
+        <div class="contact">
+          <h3 data-i18n="contactTitle">💡 Masz pomysł na nową funkcję?</h3>
+          <p data-i18n="contactText">Masz pomysł, którego jeszcze nie wdrożyliśmy do aplikacji? Napisz śmiało — każda sugestia jest mile widziana! Możesz też zgłosić problem albo po prostu się przywitać.</p>
+          <button type="button" class="contact-btn" id="contact-open" aria-haspopup="dialog"><span data-i18n="contactBtn">✉️ Napisz do nas</span></button>
+          <p class="contact-note" data-i18n="contactNote">Wypełnij krótki formularz na tej stronie — wiadomość trafi prosto do nas.</p>
+        </div>
+      </section>
+
+      <!-- ===== Formularz kontaktowy (okienko) ===== -->
+      <div class="modal-backdrop" id="contact-modal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="form-title">
+          <button type="button" class="modal-close" id="contact-close" aria-label="Zamknij" data-i18n-aria="formClose">✕</button>
+          <h3 id="form-title" data-i18n="formTitle">✉️ Napisz do nas</h3>
+          <form id="contact-form" novalidate>
+            <div class="form-field">
+              <label for="form-name" data-i18n="formName">Imię</label>
+              <input id="form-name" name="name" type="text" autocomplete="name" required data-i18n-placeholder="formNamePh" placeholder="Twoje imię" />
+            </div>
+            <div class="form-field">
+              <label for="form-email" data-i18n="formEmail">Twój e-mail (do odpowiedzi)</label>
+              <input id="form-email" name="email" type="email" autocomplete="email" inputmode="email" required data-i18n-placeholder="formEmailPh" placeholder="np. jan@poczta.pl" />
+            </div>
+            <div class="form-field">
+              <label for="form-message" data-i18n="formMessage">Wiadomość</label>
+              <textarea id="form-message" name="message" required data-i18n-placeholder="formMessagePh" placeholder="Twój pomysł, zgłoszenie albo przywitanie…"></textarea>
+            </div>
+            <div class="form-honey" aria-hidden="true">
+              <input id="form-honey" name="_honey" type="text" tabindex="-1" autocomplete="off" />
+            </div>
+            <button type="submit" class="form-send" id="form-send" data-i18n="formSend">Wyślij</button>
+            <p class="form-status" id="form-status" role="status" aria-live="polite" hidden></p>
+          </form>
+        </div>
+      </div>
+
+      <footer>
+        <p data-i18n="footRights">© 2026 Jacek Świerczek. Wszystkie prawa zastrzeżone. Właściciel aplikacji: Jacek Świerczek.</p>
+        <p data-i18n="footData">Dane pogodowe: Open-Meteo</p>
+      </footer>
+
+    </div>
+
+    <script>
+      (function () {
+        // Wykrywanie urządzenia: wyróżnij przycisk pasujący do telefonu odwiedzającego.
+        // Osobny skrypt w try/catch — błąd tutaj (np. brakujący węzeł) nie
+        // zatrzymuje języka, zakładek ani ukrywania komunikatu ładowania.
+        try {
+          var ua = navigator.userAgent || "";
+          var list = document.getElementById("dl-list");
+          var cardAndroid = document.getElementById("card-android");
+          var cardIos = document.getElementById("card-ios");
+          if (!list || !cardAndroid || !cardIos) return;
+          if (/android/i.test(ua)) {
+            cardAndroid.classList.add("recommended");
+            list.insertBefore(cardAndroid, list.firstChild);
+          } else if (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+            cardIos.classList.add("recommended", "ios");
+            list.insertBefore(cardIos, list.firstChild);
+          }
+        } catch (e) { /* treść statyczna działa bez wyróżnienia karty */ }
+
+        // Żywe odliczanie w makiecie telefonu renderuje skrypt i18n (zależy od języka).
+      })();
+    </script>
+    <script>
+      (function () {
+        // Panel pobierania: kliknięcie przycisku pobierania na Androida NIE otwiera
+        // nowej karty (preventDefault) — zamiast tego panel pokazuje się na miejscu
+        // i jest przewijany w widok. Href przycisku zostaje bez zmian, aby
+        // przytrzymanie → „Kopiuj link” nadal działało. Przycisk „Kopiuj link”
+        // kopiuje adres APK do schowka; gdy schowek jest niedostępny, zaznacza
+        // adres w polu tekstowym.
+        var btn = document.getElementById("btn-download-android");
+        var panel = document.getElementById("dl-help");
+        var copyBtn = document.getElementById("btn-copy-link");
+        var field = document.getElementById("apk-link-field");
+        var hint = document.getElementById("copy-hint");
+        if (!btn || !panel || !copyBtn || !field) return;
+        var APK_URL = field.value;
+
+        btn.addEventListener("click", function (event) {
+          event.preventDefault();
+          panel.hidden = false;
+          try { panel.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) { /* panel i tak jest widoczny */ }
+        });
+
+        function selectField() {
+          try { field.focus(); } catch (e) { /* pole i tak da się dotknąć ręcznie */ }
+          try { field.select(); } catch (e) { /* starsze przeglądarki */ }
+          try { field.setSelectionRange(0, field.value.length); } catch (e) { /* starsze przeglądarki */ }
+        }
+
+        field.addEventListener("click", selectField);
+
+        copyBtn.addEventListener("click", function () {
+          function fallback() {
+            selectField();
+            if (hint) hint.hidden = false;
+          }
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            navigator.clipboard.writeText(APK_URL).then(function () {
+              copyBtn.textContent = window.PogodaStronaT ? window.PogodaStronaT("copyDone") : "✓ Skopiowano — wklej w nowej karcie";
+              if (hint) hint.hidden = true;
+            }, fallback);
+          } else {
+            fallback();
+          }
+        });
+      })();
+    </script>
+    <script>
+      (function () {
+        // Przełącznik języka PL/EN/UA — tak jak w aplikacji: słownik i18n +
+        // atrybuty data-i18n, przełączenie od razu bez przeładowania, wybór
+        // zapisywany przez safeStorage (klucz pogoda-strona-lang). Domyślnie
+        // polski; angielski przy pierwszej wizycie, gdy język przeglądarki to en,
+        // ukraiński, gdy zaczyna się od uk.
+        var I18N = {
+          pl: {
+            docTitle: "Pogoda — strona aplikacji",
+            appIconAlt: "Ikona aplikacji Pogoda — chmurka ze słońcem i deszczem",
+            phonePreviewAria: "Podgląd wyglądu aplikacji Pogoda",
+            apkFieldAria: "Adres pliku aplikacji do skopiowania",
+            appVer: "Wersja 1.18 • na Androida i iPhone'a",
+            tagline: "Dokładna pogoda tam, gdzie jesteś",
+            lead: "Aplikacja pokazuje pogodę <strong>dokładnie w Twoim miejscu</strong> dzięki GPS: aktualne warunki, <strong>prognozę godzinną i na 7 dni</strong>, animowany wschód i zachód słońca oraz odliczanie do polskich świąt. Tło aplikacji samo zmienia się wraz z pogodą — pada deszcz, sypie śnieg albo świecą gwiazdki.",
+            chipDownload: "⬇ Pobierz aplikację",
+            chipWhatsNew: "Co nowego w 1.18?",
+            phLoc: "📍 Moja lokalizacja",
+            phCond: "🌧 Lekki deszcz",
+            tileFeels: "🌡 Odczuwalna",
+            tileHumidity: "💧 Wilgotność",
+            tileWind: "💨 Wiatr",
+            tileUv: "☀️ Indeks UV",
+            phNow: "Teraz",
+            fxCaptionSnow: "❄️ Efekt: śnieg — przy następnej wizycie inny",
+            fxCaptionRain: "🌧 Efekt: deszcz — przy następnej wizycie inny",
+            fxCaptionLeaves: "🍂 Efekt: jesienne liście — przy następnej wizycie inny",
+            fxCaptionSun: "☀️ Efekt: słoneczna poświata — przy następnej wizycie inny",
+            fxCaptionStorm: "⛈️ Efekt: burza — przy następnej wizycie inny",
+            dlTitle: "Pobierz aplikację",
+            dlSub: "Wybierz wersję dla swojego telefonu — instalacja zajmuje chwilę.",
+            recBadge: "Polecane dla Twojego telefonu",
+            btnAndroid: "Pobierz na Androida",
+            dlNoteAndroid: "Wersja 1.18 • Android 7.0+ • aktualizacje same w aplikacji",
+            counterNote: "📥 Licznik pobrań ruszy wraz z publikacją w Google Play — będzie pokazywał prawdziwą liczbę instalacji.",
+            helpTitle: "Pobierz aplikację w 2 krokach:",
+            helpStep1: "Kliknij „Kopiuj link”.",
+            helpStep2: "Otwórz nową kartę (＋ u góry przeglądarki), wklej link w pasek adresu i zatwierdź — pobieranie wystartuje od razu.",
+            copyBtn: "📋 Kopiuj link do pobrania",
+            copyDone: "✓ Skopiowano — wklej w nowej karcie",
+            copyHint: "Adres jest zaznaczony — przytrzymaj go i wybierz „Kopiuj”.",
+            helpAltLink: "Otwórz link w nowej karcie",
+            inst1: "Kliknij przycisk powyżej i postępuj według panelu: skopiuj link i wklej go w nowej karcie.",
+            inst2: "Otwórz pobrany plik <strong>Pogoda.apk</strong>.",
+            inst3: "Jeśli telefon zapyta — zezwól na instalowanie z tego źródła.",
+            inst4: "Po instalacji otwórz aplikację i kliknij <strong>„Zezwól”</strong> na lokalizację — pogoda pokaże się dokładnie u Ciebie.",
+            btnIos: "Wersja na iPhone'a",
+            iosNote: "Na iPhonie: otwórz w Safari → Udostępnij → Do ekranu początkowego — Pogoda doda się jak aplikacja.",
+            btnWeb: "Otwórz w przeglądarce",
+            webNote: "Bez instalowania — ta sama pogoda na komputerze i każdym telefonie.",
+            featTitle: "Co potrafi Pogoda?",
+            featSub: "Wszystko, co chcesz wiedzieć o pogodzie — na jednym ekranie.",
+            f1t: "Pogoda z GPS",
+            f1p: "Dokładnie w Twoim miejscu — aplikacja sama znajduje Twoją lokalizację. Możesz też wyszukać dowolną miejscowość.",
+            f2t: "Pełne dane pogodowe",
+            f2p: "Temperatura i odczuwalna, wilgotność, ciśnienie, wiatr, opady, indeks UV, widoczność i jakość powietrza.",
+            f3t: "Prognoza godzinowa i 7-dniowa",
+            f3p: "Godzina po godzinie na dziś oraz cały tydzień do przodu — planuj bez niespodzianek.",
+            f4t: "Tło reagujące na pogodę",
+            f4p: "Za oknem pada? W aplikacji też: deszcz, śnieg, chmury, słoneczna poświata, a nocą gwiazdki.",
+            f5t: "Wschód i zachód słońca",
+            f5p: "Animowany łuk słońca pokazuje, gdzie jest słońce właśnie teraz; nocą pojawia się księżyc i gwiazdki.",
+            f6t: "Odliczanie do świąt",
+            f6p: "Baner z żywym licznikiem do kolejnych polskich świąt: Wigilii, Bożego Narodzenia, Nowego Roku i Trzech Króli.",
+            f7t: "Polski, angielski i ukraiński",
+            f7p: "Cały interfejs przełączysz jednym przyciskiem PL/EN/UA w prawym górnym rogu.",
+            f8t: "Kafelki po Twojemu",
+            f8p: "Przytrzymaj kafelek i przeciągnij go w inne miejsce — układ zapamięta się na stałe.",
+            f9t: "Automatyczne aktualizacje",
+            f9p: "Na Androidzie nowe wersje pokazują się same u góry ekranu — pobierasz i instalujesz jednym dotknięciem.",
+            f10t: "Kompas na żywo",
+            f10p: "Róża wiatrów obraca się z Tobą i pokazuje, skąd wieje wiatr.",
+            f11t: "Tło z głębią",
+            f11p: "Płatki-kryształy i paralaksa przy przewijaniu.",
+            f12t: "Słońce, Księżyc i chmury",
+            f12p: "Wysokość słońca, odległość od Ziemi, faza Księżyca i podstawa chmur.",
+            relTitle: "Co nowego — aktualizacje",
+            relSub: "Aplikacja rozwija się cały czas. Oto historia wersji, od najnowszej:",
+            relTabsAria: "Aktualizacje główne, poprawki i aktualizacje strony www",
+            tabMain: "Aktualizacje główne",
+            tabFixes: "Poprawki",
+            tabWeb: "Aktualizacje strony www",
+            showEarlierMain: "Pokaż wcześniejsze aktualizacje",
+            showEarlierFixes: "Pokaż wcześniejsze poprawki",
+            showEarlierWeb: "Pokaż wcześniejsze aktualizacje strony",
+            dateDec18: "18 grudnia 2026",
+            webFormT: "Formularz kontaktowy",
+            webFormA: "Dodany formularz kontaktowy w okienku na stronie — po naciśnięciu „Napisz do nas” wiadomość wyślesz prosto ze strony, bez aplikacji poczty na telefonie.",
+            webContactT: "Sekcja kontaktu",
+            webContactA: "Na stronie pojawiła się sekcja „Masz pomysł na nową funkcję?” z przyciskiem „Napisz do nas” — pomysły i zgłoszenia problemów w jednym miejscu.",
+            webUaT: "Język ukraiński",
+            webUaA: "Strona jest teraz po polsku, angielsku i ukraińsku (PL/EN/UA) — język przełączysz przyciskiem w prawym górnym rogu.",
+            webTabsT: "Zakładki aktualizacji",
+            webTabsA: "Historia wersji w zakładkach: aktualizacje główne i poprawki przełączane na tej samej stronie, z trzema najnowszymi wpisami i rozwijanymi starszymi.",
+            hideEarlier: "Ukryj wcześniejsze",
+            badgeNew: "Najnowsza",
+            dateDec14: "14 grudnia 2026",
+            dateDec12: "12 grudnia 2026",
+            dateDec11: "11 grudnia 2026",
+            dateDec10: "10 grudnia 2026",
+            ver118: "Wersja 1.18",
+            ver117: "Wersja 1.17",
+            ver1163: "Wersja 1.16.3",
+            ver1162: "Wersja 1.16.2",
+            ver1161: "Wersja 1.16.1",
+            ver116: "Wersja 1.16",
+            ver1151: "Wersja 1.15.1",
+            ver115: "Wersja 1.15",
+            ver114: "Wersja 1.14",
+            ver113: "Wersja 1.13",
+            ver112: "Wersja 1.12",
+            ver111: "Wersja 1.11",
+            ver110: "Wersja 1.10",
+            ver19: "Wersja 1.9",
+            ver18: "Wersja 1.8",
+            ver17: "Wersja 1.7",
+            ver16: "Wersja 1.6",
+            ver15: "Wersja 1.5",
+            ver14: "Wersja 1.4",
+            ver13: "Wersja 1.3",
+            ver12: "Wersja 1.2",
+            ver11: "Wersja 1.1",
+            r118a: "Zakładki miejscowości — pierwsza to zawsze Twoja lokalizacja GPS, pozostałe przypisujesz sam; zapisaną zakładkę usuniesz długim przytrzymaniem.",
+            r118b: "Zakładki zakresu prognozy: Godziny / Dni (14 dni) / Tygodnie / Miesiące / Lata — miesiące i lata to średnie klimatyczne z 10 lat.",
+            r118c: "Kompaktowa wyszukiwarka miejscowości i niższy baner świąteczny.",
+            r118d: "Odświeżanie przeciągnięciem palcem w dół.",
+            r117a: "Nowy język — ukraiński! Aplikacja i ta strona są teraz po polsku, angielsku i ukraińsku (PL/EN/UA) — przełącznik w prawym górnym rogu.",
+            r1163a: "Większe animacje kafelków, które wypełniają kafelki — kafelki nadal równej wysokości i bez pustej przestrzeni.",
+            r1162a: "Kafelki naprawdę ucięte: animacja tuż pod podpisem, kompaktowy tekst i równe wysokości bez pustej przestrzeni.",
+            r1161a: "Kafelki są niższe i wszystkie równej wysokości — bez pustej przestrzeni pod animacjami.",
+            r116a: "Tło z paralaksą — przy przewijaniu śnieg, deszcz i gwiazdki przesuwają się wolniej niż treść; płatki śniegu-kryształy; animacje w kafelkach (termometr, kropla wilgotności, zegar ciśnienia, linie wiatru…); cztery nowe kafelki: wysokość n.p.m., wysokość chmur, słońce z odległością od Ziemi i faza Księżyca.",
+            r1151a: "Poprawka układu kafelka kompasu — nazwa kierunku mieści się teraz w kafelku, a wszystkie kafelki mają równe wysokości.",
+            r115a: "Kafelek kompasu na żywo zamiast kafelka słońca — róża wiatrów obraca się, gdy się obracasz, ze znacznikiem kierunku wiatru; równiejsze odstępy na ekranie głównym; lekko niższy baner świąteczny.",
+            r114a: "Przełącznik języka PL/EN — cała aplikacja po polsku albo po angielsku.",
+            r114b: "Kafelki można przytrzymać i przeciągać, by układać je po swojemu — kolejność jest zapamiętywana.",
+            r114c: "Ciaśniejsze, równe odstępy na ekranie głównym.",
+            r113a: "Baner świąteczny można przesuwać palcem między świętami.",
+            r113b: "Dotykalne kropki wyboru święta pod banerem.",
+            r112a: "Duży baner z odliczaniem do kolejnych polskich świąt (Wigilia, Boże Narodzenie, Nowy Rok, Trzech Króli) z żywym licznikiem co sekundę.",
+            r111a: "Kafelek „Wschód i zachód” z animowanym łukiem słońca — nocą księżyc i gwiazdki.",
+            r110a: "Kompaktowa wyszukiwarka miejscowości.",
+            r110b: "Małe przyciski „Moja lokalizacja” oraz „Odśwież” pod wyszukiwarką.",
+            r19a: "Pewniejsze pobieranie aktualizacji — instalator otwiera się sam po pobraniu.",
+            r18a: "Ręczne „Sprawdź aktualizacje” zawsze pokazuje dostępną aktualizację.",
+            r17a: "Linia „Dane zaktualizowane” z godziną ostatniego odświeżenia.",
+            r17b: "Wyraźniejszy deszcz w tle aplikacji.",
+            r16a: "Niezawodne sprawdzanie aktualizacji.",
+            r15a: "Odświeżanie przesunięciem palcem w dół oraz przycisk „Odśwież”.",
+            r14a: "Efekty pogodowe w tle całej aplikacji: deszcz, śnieg, gwiazdki, chmury i słoneczna poświata.",
+            r13a: "Automatyczne aktualizacje w aplikacji — nowe wersje pokazują się same u góry ekranu.",
+            r12a: "Świąteczne akcenty i odliczanie do świąt.",
+            r11a: "Pierwsza stabilna wersja aplikacji na Androida.",
+            soonTitle: "Wkrótce w Google Play",
+            soonText: "Aplikacja zmierza do sklepu Google Play — wkrótce pobierzesz ją bezpośrednio ze sklepu, tak jak inne aplikacje. Do tego czasu korzystaj z przycisku pobierania powyżej — działa tak samo dobrze.",
+            contactTitle: "💡 Masz pomysł na nową funkcję?",
+            contactText: "Masz pomysł, którego jeszcze nie wdrożyliśmy do aplikacji? Napisz śmiało — każda sugestia jest mile widziana! Możesz też zgłosić problem albo po prostu się przywitać.",
+            contactBtn: "✉️ Napisz do nas",
+            contactNote: "Wypełnij krótki formularz na tej stronie — wiadomość trafi prosto do nas.",
+            formTitle: "✉️ Napisz do nas",
+            formName: "Imię",
+            formNamePh: "Twoje imię",
+            formEmail: "Twój e-mail (do odpowiedzi)",
+            formEmailPh: "np. jan@poczta.pl",
+            formMessage: "Wiadomość",
+            formMessagePh: "Twój pomysł, zgłoszenie albo przywitanie…",
+            formSend: "Wyślij",
+            formSending: "Wysyłanie…",
+            formSuccess: "Dziękujemy! Wiadomość wysłana.",
+            formError: "Nie udało się wysłać wiadomości. Sprawdź połączenie i spróbuj ponownie.",
+            formClose: "Zamknij",
+            footRights: "© 2026 Jacek Świerczek. Wszystkie prawa zastrzeżone. Właściciel aplikacji: Jacek Świerczek.",
+            footData: "Dane pogodowe: Open-Meteo"
+          },
+          en: {
+            docTitle: "Pogoda — the app page",
+            appIconAlt: "Pogoda app icon — a cloud with sun and rain",
+            phonePreviewAria: "Preview of the Pogoda app",
+            apkFieldAria: "Address of the app file to copy",
+            appVer: "Version 1.18 • for Android and iPhone",
+            tagline: "Accurate weather right where you are",
+            lead: "The app shows the weather <strong>exactly where you are</strong> thanks to GPS: current conditions, an <strong>hourly and 7-day forecast</strong>, an animated sunrise and sunset, and a countdown to Polish holidays. The app background changes with the weather — rain falls, snow drifts, or stars shine.",
+            chipDownload: "⬇ Download the app",
+            chipWhatsNew: "What's new in 1.18?",
+            phLoc: "📍 My location",
+            phCond: "🌧 Light rain",
+            tileFeels: "🌡 Feels like",
+            tileHumidity: "💧 Humidity",
+            tileWind: "💨 Wind",
+            tileUv: "☀️ UV index",
+            phNow: "Now",
+            fxCaptionSnow: "❄️ Effect: snow — a different one next visit",
+            fxCaptionRain: "🌧 Effect: rain — a different one next visit",
+            fxCaptionLeaves: "🍂 Effect: autumn leaves — a different one next visit",
+            fxCaptionSun: "☀️ Effect: sunny glow — a different one next visit",
+            fxCaptionStorm: "⛈️ Effect: storm — a different one next visit",
+            dlTitle: "Download the app",
+            dlSub: "Choose the version for your phone — installing takes just a moment.",
+            recBadge: "Recommended for your phone",
+            btnAndroid: "Download for Android",
+            dlNoteAndroid: "Version 1.18 • Android 7.0+ • updates right in the app",
+            counterNote: "📥 The download counter will launch together with the Google Play release — it will show the real number of installs.",
+            helpTitle: "Download the app in 2 steps:",
+            helpStep1: "Tap “Copy link”.",
+            helpStep2: "Open a new tab (＋ at the top of the browser), paste the link into the address bar and confirm — the download starts right away.",
+            copyBtn: "📋 Copy the download link",
+            copyDone: "✓ Copied — paste it in a new tab",
+            copyHint: "The address is selected — press and hold it and choose “Copy”.",
+            helpAltLink: "Open the link in a new tab",
+            inst1: "Tap the button above and follow the panel: copy the link and paste it into a new tab.",
+            inst2: "Open the downloaded file <strong>Pogoda.apk</strong>.",
+            inst3: "If your phone asks — allow installs from this source.",
+            inst4: "After installing, open the app and tap <strong>“Allow”</strong> for location — the weather will show exactly where you are.",
+            btnIos: "iPhone version",
+            iosNote: "On iPhone: open in Safari → Share → Add to Home Screen — Pogoda installs like an app.",
+            btnWeb: "Open in the browser",
+            webNote: "No installing — the same weather on your computer and any phone.",
+            featTitle: "What can Pogoda do?",
+            featSub: "Everything you want to know about the weather — on one screen.",
+            f1t: "Weather by GPS",
+            f1p: "Exactly where you are — the app finds your location on its own. You can also search for any town.",
+            f2t: "Full weather data",
+            f2p: "Temperature and feels-like, humidity, pressure, wind, precipitation, UV index, visibility and air quality.",
+            f3t: "Hourly and 7-day forecast",
+            f3p: "Hour by hour for today and the whole week ahead — plan without surprises.",
+            f4t: "Background that reacts to the weather",
+            f4p: "Raining outside? In the app too: rain, snow, clouds, a sunny glow, and stars at night.",
+            f5t: "Sunrise and sunset",
+            f5p: "An animated sun arc shows where the sun is right now; at night the moon and stars appear.",
+            f6t: "Holiday countdown",
+            f6p: "A banner with a live counter to the next Polish holidays: Christmas Eve, Christmas Day, New Year's Day and Epiphany.",
+            f7t: "Polish, English and Ukrainian",
+            f7p: "Switch the whole interface with one PL/EN/UA button in the top-right corner.",
+            f8t: "Tiles your way",
+            f8p: "Press and hold a tile and drag it somewhere else — the layout is remembered for good.",
+            f9t: "Automatic updates",
+            f9p: "On Android, new versions appear at the top of the screen on their own — download and install with one tap.",
+            f10t: "Live compass",
+            f10p: "The compass rose turns with you and shows where the wind blows from.",
+            f11t: "Background with depth",
+            f11p: "Crystal snowflakes and parallax scrolling.",
+            f12t: "Sun, Moon and clouds",
+            f12p: "Sun altitude, distance from Earth, Moon phase and cloud base.",
+            relTitle: "What's new — updates",
+            relSub: "The app keeps evolving. Here is the version history, newest first:",
+            relTabsAria: "Main updates, fixes and website updates",
+            tabMain: "Main updates",
+            tabFixes: "Fixes",
+            tabWeb: "Website updates",
+            showEarlierMain: "Show earlier updates",
+            showEarlierFixes: "Show earlier fixes",
+            showEarlierWeb: "Show earlier website updates",
+            dateDec18: "December 18, 2026",
+            webFormT: "Contact form",
+            webFormA: "A contact form in a pop-up window on the page — tap “Write to us” and send your message straight from the page, no mail app on your phone needed.",
+            webContactT: "Contact section",
+            webContactA: "The page gained a “Got an idea for a new feature?” section with a “Write to us” button — ideas and problem reports in one place.",
+            webUaT: "Ukrainian language",
+            webUaA: "The page is now in Polish, English and Ukrainian (PL/EN/UA) — switch the language with the button in the top-right corner.",
+            webTabsT: "Update tabs",
+            webTabsA: "Version history in tabs: main updates and fixes switched on the same page, with the three newest entries shown and older ones expandable.",
+            hideEarlier: "Hide earlier",
+            badgeNew: "Latest",
+            dateDec14: "December 14, 2026",
+            dateDec12: "December 12, 2026",
+            dateDec11: "December 11, 2026",
+            dateDec10: "December 10, 2026",
+            ver118: "Version 1.18",
+            ver117: "Version 1.17",
+            ver1163: "Version 1.16.3",
+            ver1162: "Version 1.16.2",
+            ver1161: "Version 1.16.1",
+            ver116: "Version 1.16",
+            ver1151: "Version 1.15.1",
+            ver115: "Version 1.15",
+            ver114: "Version 1.14",
+            ver113: "Version 1.13",
+            ver112: "Version 1.12",
+            ver111: "Version 1.11",
+            ver110: "Version 1.10",
+            ver19: "Version 1.9",
+            ver18: "Version 1.8",
+            ver17: "Version 1.7",
+            ver16: "Version 1.6",
+            ver15: "Version 1.5",
+            ver14: "Version 1.4",
+            ver13: "Version 1.3",
+            ver12: "Version 1.2",
+            ver11: "Version 1.1",
+            r118a: "Place tabs — the first is always your GPS location, the others you assign yourself; remove a saved tab with a long press.",
+            r118b: "Forecast range tabs: Hours / Days (14 days) / Weeks / Months / Years — months and years are 10-year climate averages.",
+            r118c: "A compact place search and a slimmer holiday banner.",
+            r118d: "Pull down with your finger to refresh.",
+            r117a: "A new language — Ukrainian! The app and this page are now in Polish, English and Ukrainian (PL/EN/UA) — switch in the top-right corner.",
+            r1163a: "Larger tile animations that fill the tiles — tiles still equal height with no empty space.",
+            r1162a: "Tiles truly trimmed: animation right under the caption, compact text and equal heights with no empty space.",
+            r1161a: "Tiles are shorter and all the same height — no empty space under the animations.",
+            r116a: "Parallax background — snow, rain and stars drift slower than the content as you scroll; crystal snowflakes; animations inside the tiles (thermometer, humidity drop, pressure gauge, wind lines…); four new tiles: elevation, cloud height, the Sun with its distance from Earth, and the Moon phase.",
+            r1151a: "Compass tile layout fix — the direction name now fits inside the tile and all tiles have equal heights.",
+            r115a: "Live compass tile instead of the sun tile — the compass rose turns as you turn, with a wind-direction marker; more even spacing on the main screen; a slightly slimmer holiday banner.",
+            r114a: "PL/EN language switch — the whole app in Polish or English.",
+            r114b: "Tiles can be pressed, held and dragged to arrange them your way — the order is remembered.",
+            r114c: "Tighter, even spacing on the main screen.",
+            r113a: "The holiday banner can be swiped between holidays.",
+            r113b: "Tappable holiday selector dots under the banner.",
+            r112a: "A large banner counting down to the next Polish holidays (Christmas Eve, Christmas Day, New Year's Day, Epiphany) with a live counter ticking every second.",
+            r111a: "A “Sunrise and sunset” tile with an animated sun arc — the moon and stars at night.",
+            r110a: "A compact place search.",
+            r110b: "Small “My location” and “Refresh” buttons under the search.",
+            r19a: "More reliable update downloads — the installer opens on its own after downloading.",
+            r18a: "A manual “Check for updates” always shows an available update.",
+            r17a: "A “Data updated” line with the time of the last refresh.",
+            r17b: "Clearer rain in the app background.",
+            r16a: "Reliable update checking.",
+            r15a: "Pull-to-refresh by swiping down, plus a “Refresh” button.",
+            r14a: "Weather effects across the whole app background: rain, snow, stars, clouds and a sunny glow.",
+            r13a: "Automatic in-app updates — new versions appear at the top of the screen on their own.",
+            r12a: "Festive touches and a holiday countdown.",
+            r11a: "The first stable version of the Android app.",
+            soonTitle: "Coming soon to Google Play",
+            soonText: "The app is heading to Google Play — soon you'll download it straight from the store, just like other apps. Until then, use the download button above — it works just as well.",
+            contactTitle: "💡 Got an idea for a new feature?",
+            contactText: "Got an idea we haven't added to the app yet? Write to us — every suggestion is welcome! You can also report a problem or just say hello.",
+            contactBtn: "✉️ Write to us",
+            contactNote: "Fill in the short form on this page — your message will go straight to us.",
+            formTitle: "✉️ Write to us",
+            formName: "Name",
+            formNamePh: "Your name",
+            formEmail: "Your e-mail (for our reply)",
+            formEmailPh: "e.g. john@mail.com",
+            formMessage: "Message",
+            formMessagePh: "Your idea, report, or just a hello…",
+            formSend: "Send",
+            formSending: "Sending…",
+            formSuccess: "Thank you! Your message has been sent.",
+            formError: "Your message couldn't be sent. Check your connection and try again.",
+            formClose: "Close",
+            footRights: "© 2026 Jacek Świerczek. All rights reserved. App owner: Jacek Świerczek.",
+            footData: "Weather data: Open-Meteo"
+          },
+          uk: {
+            docTitle: "Pogoda — сторінка застосунку",
+            appIconAlt: "Іконка застосунку Pogoda — хмаринка із сонцем і дощем",
+            phonePreviewAria: "Перегляд застосунку Pogoda",
+            apkFieldAria: "Адреса файлу застосунку для копіювання",
+            appVer: "Версія 1.18 • для Android та iPhone",
+            tagline: "Точна погода там, де ти зараз",
+            lead: "Застосунок показує погоду <strong>точно у твоєму місці</strong> завдяки GPS: поточні умови, <strong>погодинний прогноз і прогноз на 7 днів</strong>, анімовані схід і захід сонця та відлік до польських свят. Фон застосунку сам змінюється разом із погодою — іде дощ, падає сніг або світять зірочки.",
+            chipDownload: "⬇ Завантажити застосунок",
+            chipWhatsNew: "Що нового у версії 1.18?",
+            phLoc: "📍 Моя локація",
+            phCond: "🌧 Слабкий дощ",
+            tileFeels: "🌡 Відчувається",
+            tileHumidity: "💧 Вологість",
+            tileWind: "💨 Вітер",
+            tileUv: "☀️ Індекс УФ",
+            phNow: "Зараз",
+            fxCaptionSnow: "❄️ Ефект: сніг — під час наступного візиту інший",
+            fxCaptionRain: "🌧 Ефект: дощ — під час наступного візиту інший",
+            fxCaptionLeaves: "🍂 Ефект: осіннє листя — під час наступного візиту інший",
+            fxCaptionSun: "☀️ Ефект: сонячне сяйво — під час наступного візиту інший",
+            fxCaptionStorm: "⛈️ Ефект: гроза — під час наступного візиту інший",
+            dlTitle: "Завантажити застосунок",
+            dlSub: "Обери версію для свого телефона — встановлення займе лише мить.",
+            recBadge: "Рекомендовано для твого телефона",
+            btnAndroid: "Завантажити для Android",
+            dlNoteAndroid: "Версія 1.18 • Android 7.0+ • оновлення прямо в застосунку",
+            counterNote: "📥 Лічильник завантажень запрацює разом із публікацією в Google Play — він показуватиме справжню кількість встановлень.",
+            helpTitle: "Завантаж застосунок у 2 кроки:",
+            helpStep1: "Натисни «Копіювати посилання».",
+            helpStep2: "Відкрий нову вкладку (＋ угорі браузера), встав посилання в адресний рядок і підтвердь — завантаження почнеться одразу.",
+            copyBtn: "📋 Копіювати посилання для завантаження",
+            copyDone: "✓ Скопійовано — встав у новій вкладці",
+            copyHint: "Адресу виділено — натисни й утримуй її та обери «Копіювати».",
+            helpAltLink: "Відкрити посилання в новій вкладці",
+            inst1: "Натисни кнопку вище й дотримуйся підказок панелі: скопіюй посилання та встав його в новій вкладці.",
+            inst2: "Відкрий завантажений файл <strong>Pogoda.apk</strong>.",
+            inst3: "Якщо телефон запитає — дозволь встановлення з цього джерела.",
+            inst4: "Після встановлення відкрий застосунок і натисни <strong>«Дозволити»</strong> для доступу до місцезнаходження — погода покажеться точно там, де ти є.",
+            btnIos: "Версія для iPhone",
+            iosNote: "На iPhone: відкрий у Safari → Поділитися → На початковий екран — Pogoda додасться як застосунок.",
+            btnWeb: "Відкрити в браузері",
+            webNote: "Без встановлення — та сама погода на комп’ютері та будь-якому телефоні.",
+            featTitle: "Що вміє Pogoda?",
+            featSub: "Усе, що ти хочеш знати про погоду, — на одному екрані.",
+            f1t: "Погода за GPS",
+            f1p: "Точно у твоєму місці — застосунок сам знаходить твоє місцезнаходження. Можна також знайти будь-яке місто чи село.",
+            f2t: "Повні дані про погоду",
+            f2p: "Температура та відчутна температура, вологість, тиск, вітер, опади, індекс УФ, видимість і якість повітря.",
+            f3t: "Погодинний і 7-денний прогноз",
+            f3p: "Година за годиною на сьогодні та на весь тиждень уперед — плануй без сюрпризів.",
+            f4t: "Фон, що реагує на погоду",
+            f4p: "Надворі дощ? У застосунку теж: дощ, сніг, хмари, сонячне сяйво, а вночі — зірочки.",
+            f5t: "Схід і захід сонця",
+            f5p: "Анімована дуга сонця показує, де сонце саме зараз; уночі з’являються місяць і зірочки.",
+            f6t: "Відлік до свят",
+            f6p: "Банер із живим лічильником до найближчих польських свят: Святвечора, Різдва, Нового року та Водохреща.",
+            f7t: "Польська, англійська й українська",
+            f7p: "Весь інтерфейс перемикається однією кнопкою PL/EN/UA у правому верхньому куті.",
+            f8t: "Плитки по-твоєму",
+            f8p: "Натисни й утримуй плитку та перетягни її в інше місце — розташування запам’ятається назавжди.",
+            f9t: "Автоматичні оновлення",
+            f9p: "На Android нові версії самі з’являються вгорі екрана — завантажуй і встановлюй одним дотиком.",
+            f10t: "Компас наживо",
+            f10p: "Роза вітрів обертається разом із тобою та показує, звідки дме вітер.",
+            f11t: "Фон із глибиною",
+            f11p: "Сніжинки-кристали й паралакс під час прокручування.",
+            f12t: "Сонце, Місяць і хмари",
+            f12p: "Висота сонця, відстань до Землі, фаза Місяця та нижня межа хмар.",
+            relTitle: "Що нового — оновлення",
+            relSub: "Застосунок постійно розвивається. Ось історія версій, від найновішої:",
+            relTabsAria: "Головні оновлення, виправлення та оновлення сайту",
+            tabMain: "Головні оновлення",
+            tabFixes: "Виправлення",
+            tabWeb: "Оновлення сайту",
+            showEarlierMain: "Показати раніші оновлення",
+            showEarlierFixes: "Показати раніші виправлення",
+            showEarlierWeb: "Показати раніші оновлення сайту",
+            dateDec18: "18 грудня 2026",
+            webFormT: "Контактна форма",
+            webFormA: "Додано контактну форму у спливному вікні на сторінці — після натискання «Написати нам» повідомлення надішлеш просто зі сторінки, без поштового застосунку на телефоні.",
+            webContactT: "Розділ контактів",
+            webContactA: "На сторінці з’явився розділ «Маєш ідею для нової функції?» з кнопкою «Написати нам» — ідеї та повідомлення про проблеми в одному місці.",
+            webUaT: "Українська мова",
+            webUaA: "Сторінка тепер польською, англійською та українською (PL/EN/UA) — мову перемикай кнопкою у правому верхньому куті.",
+            webTabsT: "Вкладки оновлень",
+            webTabsA: "Історія версій у вкладках: головні оновлення та виправлення перемикаються на тій самій сторінці, із трьома найновішими записами та розгортанням раніших.",
+            hideEarlier: "Сховати раніші",
+            badgeNew: "Найновіша",
+            dateDec14: "14 грудня 2026",
+            dateDec12: "12 грудня 2026",
+            dateDec11: "11 грудня 2026",
+            dateDec10: "10 грудня 2026",
+            ver118: "Версія 1.18",
+            ver117: "Версія 1.17",
+            ver1163: "Версія 1.16.3",
+            ver1162: "Версія 1.16.2",
+            ver1161: "Версія 1.16.1",
+            ver116: "Версія 1.16",
+            ver1151: "Версія 1.15.1",
+            ver115: "Версія 1.15",
+            ver114: "Версія 1.14",
+            ver113: "Версія 1.13",
+            ver112: "Версія 1.12",
+            ver111: "Версія 1.11",
+            ver110: "Версія 1.10",
+            ver19: "Версія 1.9",
+            ver18: "Версія 1.8",
+            ver17: "Версія 1.7",
+            ver16: "Версія 1.6",
+            ver15: "Версія 1.5",
+            ver14: "Версія 1.4",
+            ver13: "Версія 1.3",
+            ver12: "Версія 1.2",
+            ver11: "Версія 1.1",
+            r118a: "Вкладки населених пунктів — перша завжди твоє місцезнаходження за GPS, решту призначаєш сам; збережену вкладку видалиш довгим натисканням.",
+            r118b: "Вкладки діапазону прогнозу: Години / Дні (14 днів) / Тижні / Місяці / Роки — місяці й роки це кліматичні середні за 10 років.",
+            r118c: "Компактний пошук населеного пункту та нижчий святковий банер.",
+            r118d: "Оновлення протягуванням пальцем униз.",
+            r117a: "Нова мова — українська! Застосунок і ця сторінка тепер польською, англійською та українською (PL/EN/UA) — перемикач у правому верхньому куті.",
+            r1163a: "Більші анімації плиток, які заповнюють плитки, — плитки й надалі однакової висоти й без порожнього місця.",
+            r1162a: "Плитки справді обрізано: анімація одразу під підписом, компактний текст і однакова висота без порожнього місця.",
+            r1161a: "Плитки нижчі й усі однакової висоти — без порожнього місця під анімаціями.",
+            r116a: "Фон із паралаксом — під час прокручування сніг, дощ і зірочки рухаються повільніше за вміст; сніжинки-кристали; анімації в плитках (термометр, крапля вологості, барометр, лінії вітру…); чотири нові плитки: висота над рівнем моря, висота хмар, сонце з відстанню до Землі та фаза Місяця.",
+            r1151a: "Виправлення макета плитки компаса — назва напрямку тепер уміщується в плитці, а всі плитки мають однакову висоту.",
+            r115a: "Плитка компаса наживо замість плитки сонця — роза вітрів обертається, коли обертаєшся ти, із позначкою напрямку вітру; рівніші відступи на головному екрані; трохи нижчий святковий банер.",
+            r114a: "Перемикач мови PL/EN — весь застосунок польською або англійською.",
+            r114b: "Плитки можна натискати, утримувати й перетягувати, щоб розташувати їх по-своєму, — порядок запам’ятовується.",
+            r114c: "Щільніші, рівні відступи на головному екрані.",
+            r113a: "Святковий банер можна гортати пальцем між святами.",
+            r113b: "Сенсорні крапки вибору свята під банером.",
+            r112a: "Великий банер із відліком до найближчих польських свят (Святвечір, Різдво, Новий рік, Водохреще) із живим лічильником щосекунди.",
+            r111a: "Плитка «Схід і захід» з анімованою дугою сонця — уночі місяць і зірочки.",
+            r110a: "Компактний пошук населеного пункту.",
+            r110b: "Малі кнопки «Моє місцезнаходження» та «Оновити» під пошуком.",
+            r19a: "Надійніше завантаження оновлень — встановлювач відкривається сам після завантаження.",
+            r18a: "Ручна перевірка «Перевірити оновлення» завжди показує доступне оновлення.",
+            r17a: "Рядок «Дані оновлено» з часом останнього оновлення.",
+            r17b: "Помітніший дощ у фоні застосунку.",
+            r16a: "Надійна перевірка оновлень.",
+            r15a: "Оновлення свайпом униз і кнопка «Оновити».",
+            r14a: "Погодні ефекти у фоні всього застосунку: дощ, сніг, зірочки, хмари та сонячне сяйво.",
+            r13a: "Автоматичні оновлення в застосунку — нові версії самі з’являються вгорі екрана.",
+            r12a: "Святкові акценти та відлік до свят.",
+            r11a: "Перша стабільна версія застосунку для Android.",
+            soonTitle: "Незабаром у Google Play",
+            soonText: "Застосунок прямує до Google Play — незабаром ти завантажиш його просто з магазину, як інші застосунки. А поки що користуйся кнопкою завантаження вище — вона працює так само добре.",
+            contactTitle: "💡 Маєш ідею для нової функції?",
+            contactText: "Маєш ідею, яку ми ще не додали до застосунку? Напиши сміливо — кожна пропозиція вітається! Можна також повідомити про проблему або просто привітатися.",
+            contactBtn: "✉️ Написати нам",
+            contactNote: "Заповни коротку форму на цій сторінці — повідомлення надійде прямо до нас.",
+            formTitle: "✉️ Написати нам",
+            formName: "Ім’я",
+            formNamePh: "Твоє ім’я",
+            formEmail: "Твій e-mail (для відповіді)",
+            formEmailPh: "напр. ivan@poshta.ua",
+            formMessage: "Повідомлення",
+            formMessagePh: "Твоя ідея, звернення або просто привітання…",
+            formSend: "Надіслати",
+            formSending: "Надсилання…",
+            formSuccess: "Дякуємо! Повідомлення надіслано.",
+            formError: "Не вдалося надіслати повідомлення. Перевір з’єднання та спробуй ще раз.",
+            formClose: "Закрити",
+            footRights: "© 2026 Jacek Świerczek. Усі права захищено. Власник застосунку: Jacek Świerczek.",
+            footData: "Дані про погоду: Open-Meteo"
+          }
+        };
+
+        var HOLIDAYS = [
+          { month: 11, day: 24, pl: "Wigilii", en: "Christmas Eve", uk: "Святвечора" },
+          { month: 11, day: 25, pl: "Bożego Narodzenia", en: "Christmas Day", uk: "Різдва" },
+          { month: 0, day: 1, pl: "Nowego Roku", en: "New Year's Day", uk: "Нового року" },
+          { month: 0, day: 6, pl: "Trzech Króli", en: "Epiphany", uk: "Водохреща" }
+        ];
+
+        var current = "pl";
+
+        function storeLang(lang) {
+          try { if (window.safeStorage) window.safeStorage.setItem("pogoda-strona-lang", lang); } catch (e) { /* język działa bez zapisu */ }
+        }
+        function loadLang() {
+          try { return window.safeStorage ? window.safeStorage.getItem("pogoda-strona-lang") : null; } catch (e) { return null; }
+        }
+
+        // Żywe odliczanie w makiecie telefonu: dni do najbliższego święta, w bieżącym języku.
+        function renderCountdown() {
+          var titleEl = document.getElementById("ph-banner-title");
+          var el = document.getElementById("ph-countdown");
+          if (!titleEl || !el) return;
+          var now = new Date();
+          var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          var best = null;
+          HOLIDAYS.forEach(function (h) {
+            [now.getFullYear(), now.getFullYear() + 1].forEach(function (y) {
+              var d = new Date(y, h.month, h.day);
+              if (d >= today && (!best || d < best.date)) best = { date: d, h: h };
+            });
+          });
+          if (!best) return;
+          var days = Math.round((best.date - today) / 86400000);
+          if (current === "en") {
+            titleEl.textContent = "🎄 Until " + best.h.en;
+            el.textContent = days === 0 ? "today!" : days === 1 ? "in 1 day" : "in " + days + " days";
+          } else if (current === "uk") {
+            titleEl.textContent = "🎄 До " + best.h.uk + " залишилося";
+            var mod10 = days % 10, mod100 = days % 100;
+            el.textContent = days === 0 ? "вже сьогодні!"
+              : days + " " + (mod10 === 1 && mod100 !== 11 ? "день"
+                : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) ? "дні" : "днів");
+          } else {
+            titleEl.textContent = "🎄 Do " + best.h.pl + " zostało";
+            el.textContent = days === 0 ? "już dziś!" : days === 1 ? "1 dzień" : days + " dni";
+          }
+        }
+
+        function applyLang(lang, save) {
+          if (!I18N[lang]) lang = "pl";
+          current = lang;
+          var dict = I18N[lang];
+          document.documentElement.lang = lang;
+          document.title = dict.docTitle;
+          var nodes = document.querySelectorAll("[data-i18n]");
+          for (var i = 0; i < nodes.length; i++) {
+            try {
+              var key = nodes[i].getAttribute("data-i18n");
+              if (typeof dict[key] === "string") nodes[i].innerHTML = dict[key];
+            } catch (e) { /* jeden węzeł nie zatrzymuje reszty tłumaczenia */ }
+          }
+          var ariaNodes = document.querySelectorAll("[data-i18n-aria]");
+          for (var j = 0; j < ariaNodes.length; j++) {
+            try {
+              var ariaKey = ariaNodes[j].getAttribute("data-i18n-aria");
+              if (typeof dict[ariaKey] === "string") ariaNodes[j].setAttribute("aria-label", dict[ariaKey]);
+            } catch (e) { /* jak wyżej */ }
+          }
+          var phNodes = document.querySelectorAll("[data-i18n-placeholder]");
+          for (var n = 0; n < phNodes.length; n++) {
+            try {
+              var phKey = phNodes[n].getAttribute("data-i18n-placeholder");
+              if (typeof dict[phKey] === "string") phNodes[n].setAttribute("placeholder", dict[phKey]);
+            } catch (e) { /* jak wyżej */ }
+          }
+          var altNodes = document.querySelectorAll("[data-i18n-alt]");
+          for (var m = 0; m < altNodes.length; m++) {
+            try {
+              var altKey = altNodes[m].getAttribute("data-i18n-alt");
+              if (typeof dict[altKey] === "string") altNodes[m].setAttribute("alt", dict[altKey]);
+            } catch (e) { /* jak wyżej */ }
+          }
+          var bPl = document.getElementById("lang-pl");
+          var bEn = document.getElementById("lang-en");
+          var bUk = document.getElementById("lang-uk");
+          if (bPl && bEn && bUk) {
+            bPl.classList.toggle("active", lang === "pl");
+            bEn.classList.toggle("active", lang === "en");
+            bUk.classList.toggle("active", lang === "uk");
+            bPl.setAttribute("aria-pressed", lang === "pl" ? "true" : "false");
+            bEn.setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+            bUk.setAttribute("aria-pressed", lang === "uk" ? "true" : "false");
+          }
+          try { renderCountdown(); } catch (e) { /* makieta telefonu jest dodatkiem */ }
+          // Etykiety przycisków „Pokaż/Ukryj wcześniejsze” zależą od stanu
+          // rozwinięcia, więc po tłumaczeniu odświeża je ich własny skrypt.
+          try { if (window.__pogodaRefreshMoreButtons) window.__pogodaRefreshMoreButtons(); } catch (e) { /* etykiety zostaną w poprzednim języku */ }
+          // Podpis animacji przy makiecie zależy od aktywnego efektu, więc
+          // po tłumaczeniu odświeża go skrypt animacji.
+          try { if (window.__pogodaRefreshFxCaption) window.__pogodaRefreshFxCaption(); } catch (e) { /* podpis zostanie w poprzednim języku */ }
+          if (save) storeLang(lang);
+        }
+
+        // Dostęp dla skryptu pobierania (potwierdzenie skopiowania linku).
+        window.PogodaStronaT = function (key) {
+          var dict = I18N[current];
+          return typeof dict[key] === "string" ? dict[key] : key;
+        };
+
+        // Inicjalizacja języka i podpięcie przycisków są niezależne: błąd
+        // jednej części nie blokuje drugiej, a treść statyczna (PL w HTML)
+        // pokazuje się tak czy inaczej.
+        try {
+          var saved = loadLang();
+          var initial = "pl";
+          if (saved === "pl" || saved === "en" || saved === "uk") {
+            initial = saved;
+          } else if ((navigator.language || "").toLowerCase().indexOf("uk") === 0) {
+            initial = "uk";
+          } else if ((navigator.language || "").toLowerCase().indexOf("en") === 0) {
+            initial = "en";
+          }
+          applyLang(initial, false);
+        } catch (e) { /* zostaje treść statyczna z HTML */ }
+
+        try {
+          var btnPl = document.getElementById("lang-pl");
+          var btnEn = document.getElementById("lang-en");
+          var btnUk = document.getElementById("lang-uk");
+          if (btnPl) btnPl.addEventListener("click", function () { try { applyLang("pl", true); } catch (e) { /* bez zmian */ } });
+          if (btnEn) btnEn.addEventListener("click", function () { try { applyLang("en", true); } catch (e) { /* bez zmian */ } });
+          if (btnUk) btnUk.addEventListener("click", function () { try { applyLang("uk", true); } catch (e) { /* bez zmian */ } });
+        } catch (e) { /* przyciski języka są dodatkiem do treści */ }
+      })();
+    </script>
+    <script>
+      (function () {
+        // Zakładki „Co nowego”: aktualizacje główne (pierwsza, domyślna),
+        // poprawki (druga) i aktualizacje strony www (trzecia) — przełączane
+        // na miejscu, bez przeładowania strony. Przełączenie języka PL/EN/UA
+        // nie rusza klas zakładek, więc aktywna zakładka zostaje aktywna,
+        // a jej etykieta tłumaczy się przez data-i18n.
+        var entries = [
+          { key: "main", tab: document.getElementById("tab-main"), panel: document.getElementById("panel-main") },
+          { key: "fixes", tab: document.getElementById("tab-fixes"), panel: document.getElementById("panel-fixes") },
+          { key: "web", tab: document.getElementById("tab-web"), panel: document.getElementById("panel-web") }
+        ].filter(function (e) { return e.tab && e.panel; });
+        if (!entries.length) return;
+
+        function activate(which) {
+          entries.forEach(function (e) {
+            var on = e.key === which;
+            e.tab.classList.toggle("active", on);
+            e.tab.setAttribute("aria-selected", on ? "true" : "false");
+            e.tab.tabIndex = on ? 0 : -1;
+            e.panel.hidden = !on;
+          });
+        }
+
+        entries.forEach(function (e, i) {
+          e.tab.addEventListener("click", function () { activate(e.key); });
+          e.tab.addEventListener("keydown", function (event) {
+            var next = null;
+            if (event.key === "ArrowRight" || event.key === "ArrowDown") next = entries[(i + 1) % entries.length];
+            else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = entries[(i + entries.length - 1) % entries.length];
+            else if (event.key === "Home") next = entries[0];
+            else if (event.key === "End") next = entries[entries.length - 1];
+            if (next) {
+              event.preventDefault();
+              activate(next.key);
+              next.tab.focus();
+            }
+          });
+        });
+
+        // „Co nowego w 1.18?” prowadzi do sekcji i otwiera zakładkę
+        // aktualizacji głównych, gdzie jest wpis 1.18.
+        var chip = document.getElementById("chip-whats-new");
+        if (chip) chip.addEventListener("click", function () { activate("main"); });
+      })();
+    </script>
+    <script>
+      (function () {
+        // Rozwijanie starszych wpisów „Co nowego”: w każdej zakładce widać
+        // domyślnie 3 najnowsze, reszta jest schowana pod przyciskiem.
+        // Rozwinięcie działa niezależnie w każdej zakładce, a przełączenie
+        // zakładki ani zmiana języka PL/EN nie gubi stanu — stan trzyma
+        // atrybut hidden sekcji i aria-expanded przycisku, a etykieta jest
+        // odświeżana po każdej zmianie języka (hak w applyLang).
+        var FALLBACK = {
+          showEarlierMain: "Pokaż wcześniejsze aktualizacje",
+          showEarlierFixes: "Pokaż wcześniejsze poprawki",
+          showEarlierWeb: "Pokaż wcześniejsze aktualizacje strony",
+          hideEarlier: "Ukryj wcześniejsze"
+        };
+        function label(key) {
+          try {
+            if (window.PogodaStronaT) return window.PogodaStronaT(key);
+          } catch (e) { /* poniżej tekst polski z HTML */ }
+          return FALLBACK[key] || key;
+        }
+        var refreshers = [];
+        function setup(btnId, moreId, showKey) {
+          var btn = document.getElementById(btnId);
+          var more = document.getElementById(moreId);
+          if (!btn || !more) return;
+          var text = btn.querySelector("[data-i18n]");
+          function refresh() {
+            var expanded = !more.hidden;
+            btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+            if (text) text.textContent = label(expanded ? "hideEarlier" : showKey);
+          }
+          btn.addEventListener("click", function () {
+            more.hidden = !more.hidden;
+            refresh();
+          });
+          refreshers.push(refresh);
+          refresh();
+        }
+        setup("btn-more-main", "more-main", "showEarlierMain");
+        setup("btn-more-fixes", "more-fixes", "showEarlierFixes");
+        setup("btn-more-web", "more-web", "showEarlierWeb");
+        window.__pogodaRefreshMoreButtons = function () {
+          refreshers.forEach(function (refresh) { refresh(); });
+        };
+      })();
+    </script>
+    <script>
+      (function () {
+        // Delikatna paralaksa tła jak w aplikacji 1.16: poświata przesuwa się
+        // wolniej niż treść (maks. 72 px w górę). Wyłączona przy
+        // prefers-reduced-motion; osobny skrypt w try/catch, więc ewentualny
+        // błąd nie zatrzymuje reszty strony — tło i tak jest widoczne.
+        try {
+          var bg = document.getElementById("app-bg");
+          if (!bg) return;
+          if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          var ticking = false;
+          function update() {
+            ticking = false;
+            var y = window.scrollY || window.pageYOffset || 0;
+            var shift = -Math.min(y * 0.07, 72);
+            bg.style.setProperty("--bg-shift", shift.toFixed(1) + "px");
+          }
+          window.addEventListener("scroll", function () {
+            if (!ticking) {
+              ticking = true;
+              window.requestAnimationFrame(update);
+            }
+          }, { passive: true });
+          update();
+        } catch (e) { /* statyczne tło działa bez paralaksy */ }
+      })();
+    </script>
+    <script>
+      (function () {
+        // Animacja pogodowa przy makiecie telefonu — jak efekty tła w
+        // aplikacji, ale tylko wokół/na makiecie. Przy każdej kolejnej
+        // wizycie efekt zmienia się na następny w cyklu: śnieg (płatki-
+        // kryształy) → deszcz → jesienne liście → słoneczna poświata →
+        // burza (deszcz, serie błysków i co jakiś czas duży piorun przez
+        // całą makietę, rysowany na wierzchu) → …
+        // Licznik wizyt trzyma safeStorage (klucz pogoda-strona-fx-visit);
+        // pierwsza wizyta to śnieg. Canvas ma pointer-events:none, więc
+        // niczego nie zasłania klikalnie, a cząstki są delikatne, żeby
+        // tekst makiety pozostał czytelny. Pauza przy ukrytej karcie i gdy
+        // makieta jest poza ekranem; przy prefers-reduced-motion jedna
+        // statyczna klatka. Osobny skrypt w try/catch — błąd animacji nie
+        // zatrzymuje reszty strony.
+        try {
+          var canvas = document.getElementById("phone-fx");
+          var caption = document.getElementById("fx-caption");
+          if (!canvas || !canvas.getContext) return;
+          var ctx = canvas.getContext("2d");
+          if (!ctx) return;
+
+          var EFFECTS = ["snow", "rain", "leaves", "sun", "storm"];
+          var visit = 0;
+          try {
+            var raw = window.safeStorage ? window.safeStorage.getItem("pogoda-strona-fx-visit") : null;
+            var parsed = parseInt(raw, 10);
+            if (isFinite(parsed) && parsed > 0) visit = parsed;
+          } catch (e) { visit = 0; }
+          var effect = EFFECTS[visit % EFFECTS.length];
+          try {
+            if (window.safeStorage) window.safeStorage.setItem("pogoda-strona-fx-visit", String(visit + 1));
+          } catch (e) { /* następna wizyta pokaże ten sam efekt */ }
+          canvas.setAttribute("data-effect", effect);
+
+          var CAPTION_KEYS = {
+            snow: "fxCaptionSnow", rain: "fxCaptionRain",
+            leaves: "fxCaptionLeaves", sun: "fxCaptionSun",
+            storm: "fxCaptionStorm"
+          };
+          var CAPTION_FALLBACK = {
+            snow: "❄️ Efekt: śnieg — przy następnej wizycie inny",
+            rain: "🌧 Efekt: deszcz — przy następnej wizycie inny",
+            leaves: "🍂 Efekt: jesienne liście — przy następnej wizycie inny",
+            sun: "☀️ Efekt: słoneczna poświata — przy następnej wizycie inny",
+            storm: "⛈️ Efekt: burza — przy następnej wizycie inny"
+          };
+          function refreshCaption() {
+            if (!caption) return;
+            var key = CAPTION_KEYS[effect];
+            var text = null;
+            try { if (window.PogodaStronaT) text = window.PogodaStronaT(key); } catch (e) { text = null; }
+            caption.textContent = (text && text !== key) ? text : CAPTION_FALLBACK[effect];
+          }
+          window.__pogodaRefreshFxCaption = refreshCaption;
+          refreshCaption();
+
+          var reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+          var W = 0, H = 0, particles = [];
+          var raf = null, lastTs = 0, tabVisible = !document.hidden, onScreen = true;
+          // Stan burzy: własny zegar narastający tylko w aktywnych klatkach,
+          // więc pauza (ukryta karta / makieta poza ekranem) zamraża też
+          // harmonogram błysków. Pierwsza seria błysków po ~1,1 s, pierwszy
+          // duży piorun po ~4,2 s, potem serie co 2,2–4,8 s, a duży piorun
+          // co 8–13 s — efektownie, ale bez męczącego migotania.
+          var storm = { clock: 0, nextBurst: 1100, burst: null, nextBolt: 4200, bolt: null };
+
+          function rand(a, b) { return a + Math.random() * (b - a); }
+
+          function makeParticles() {
+            particles = [];
+            var i;
+            if (effect === "snow") {
+              for (i = 0; i < 75; i++) particles.push({
+                x: rand(0, W), y: rand(-H, H), r: rand(1, 3.1),
+                speed: rand(18, 52), phase: rand(0, 6.283), sway: rand(6, 20),
+                rot: rand(0, 6.283), vr: rand(-0.45, 0.45), alpha: rand(0.35, 0.9)
+              });
+            } else if (effect === "rain") {
+              for (i = 0; i < 95; i++) particles.push({
+                x: rand(-40, W), y: rand(-H, H), len: rand(11, 23),
+                speed: rand(340, 560), alpha: rand(0.16, 0.42)
+              });
+            } else if (effect === "leaves") {
+              var colors = ["#f59e0b", "#ea580c", "#dc2626", "#eab308", "#b45309", "#f97316"];
+              for (i = 0; i < 32; i++) particles.push({
+                x: rand(0, W), y: rand(-H, H), size: rand(6, 11),
+                speed: rand(26, 58), phase: rand(0, 6.283), sway: rand(16, 40),
+                rot: rand(0, 6.283), vr: rand(-1.1, 1.1),
+                color: colors[i % colors.length], alpha: rand(0.55, 0.9)
+              });
+            } else if (effect === "storm") {
+              // Gęstszy i szybszy deszcz niż przy zwykłym deszczu.
+              for (i = 0; i < 140; i++) particles.push({
+                x: rand(-40, W), y: rand(-H, H), len: rand(13, 27),
+                speed: rand(430, 680), alpha: rand(0.18, 0.48)
+              });
+              storm.burst = null;
+              storm.bolt = null;
+            } else {
+              for (i = 0; i < 34; i++) particles.push({
+                x: rand(0, W), y: rand(0, H), r: rand(0.8, 2.4),
+                speed: rand(6, 18), phase: rand(0, 6.283), alpha: rand(0.3, 0.8)
+              });
+            }
+          }
+
+          function drawSnow(t, dt) {
+            particles.forEach(function (p) {
+              p.y += p.speed * dt;
+              p.rot += p.vr * dt;
+              if (p.y > H + 12) { p.y = -12; p.x = rand(0, W); }
+              var x = p.x + Math.sin(t / 950 + p.phase) * p.sway * 0.45;
+              if (p.r > 2.05) {
+                // Płatek-kryształ: trzy osie co 60° z małymi odnogami.
+                ctx.save();
+                ctx.translate(x, p.y);
+                ctx.rotate(p.rot);
+                ctx.strokeStyle = "rgba(255,255,255," + p.alpha + ")";
+                ctx.lineWidth = 1;
+                ctx.lineCap = "round";
+                var arm = p.r * 2.3;
+                for (var k = 0; k < 3; k++) {
+                  ctx.save();
+                  ctx.rotate(k * Math.PI / 3);
+                  ctx.beginPath();
+                  ctx.moveTo(-arm, 0); ctx.lineTo(arm, 0);
+                  ctx.moveTo(arm * 0.55, 0); ctx.lineTo(arm * 0.82, -arm * 0.3);
+                  ctx.moveTo(arm * 0.55, 0); ctx.lineTo(arm * 0.82, arm * 0.3);
+                  ctx.moveTo(-arm * 0.55, 0); ctx.lineTo(-arm * 0.82, -arm * 0.3);
+                  ctx.moveTo(-arm * 0.55, 0); ctx.lineTo(-arm * 0.82, arm * 0.3);
+                  ctx.stroke();
+                  ctx.restore();
+                }
+                ctx.restore();
+              } else {
+                ctx.beginPath();
+                ctx.arc(x, p.y, p.r, 0, 6.283);
+                ctx.fillStyle = "rgba(255,255,255," + p.alpha + ")";
+                ctx.fill();
+              }
+            });
+          }
+
+          function drawRain(t, dt) {
+            ctx.lineCap = "round";
+            ctx.lineWidth = 1.1;
+            particles.forEach(function (p) {
+              p.y += p.speed * dt;
+              p.x += p.speed * 0.16 * dt;
+              if (p.y > H + 24) { p.y = rand(-60, -10); p.x = rand(-40, W); }
+              ctx.beginPath();
+              ctx.moveTo(p.x, p.y);
+              ctx.lineTo(p.x - p.len * 0.16, p.y - p.len);
+              ctx.strokeStyle = "rgba(147,197,253," + p.alpha + ")";
+              ctx.stroke();
+            });
+          }
+
+          function drawLeaves(t, dt) {
+            particles.forEach(function (p) {
+              p.y += p.speed * dt;
+              p.rot += p.vr * dt;
+              if (p.y > H + 16) { p.y = -16; p.x = rand(0, W); }
+              var x = p.x + Math.sin(t / 780 + p.phase) * p.sway * 0.55;
+              var tumble = 0.35 + 0.65 * Math.abs(Math.sin(t / 700 + p.phase));
+              ctx.save();
+              ctx.translate(x, p.y);
+              ctx.rotate(p.rot);
+              ctx.scale(tumble, 1);
+              ctx.globalAlpha = p.alpha;
+              ctx.beginPath();
+              ctx.moveTo(0, -p.size);
+              ctx.quadraticCurveTo(p.size * 0.95, -p.size * 0.15, 0, p.size);
+              ctx.quadraticCurveTo(-p.size * 0.95, -p.size * 0.15, 0, -p.size);
+              ctx.fillStyle = p.color;
+              ctx.fill();
+              ctx.beginPath();
+              ctx.moveTo(0, -p.size);
+              ctx.lineTo(0, p.size * 1.15);
+              ctx.strokeStyle = "rgba(69,26,3,0.55)";
+              ctx.lineWidth = 1;
+              ctx.stroke();
+              ctx.restore();
+            });
+            ctx.globalAlpha = 1;
+          }
+
+          function drawSun(t, dt) {
+            var cx = W * 0.78, cy = H * 0.15;
+            var pulse = 1 + 0.06 * Math.sin(t / 1600);
+            var radius = Math.max(W, H) * 0.72 * pulse;
+            var glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+            glow.addColorStop(0, "rgba(253,224,71,0.32)");
+            glow.addColorStop(0.35, "rgba(251,191,36,0.15)");
+            glow.addColorStop(0.7, "rgba(249,115,22,0.05)");
+            glow.addColorStop(1, "rgba(249,115,22,0)");
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, 6.283);
+            ctx.fillStyle = glow;
+            ctx.fill();
+            // Powoli obracające się promienie.
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(t * 0.000018);
+            ctx.strokeStyle = "rgba(253,224,71,0.13)";
+            ctx.lineWidth = 7;
+            ctx.lineCap = "round";
+            for (var k = 0; k < 12; k++) {
+              var a = k * Math.PI / 6;
+              var inner = 36, outer = (k % 2 === 0 ? 118 : 86) * pulse;
+              ctx.beginPath();
+              ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+              ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+              ctx.stroke();
+            }
+            ctx.restore();
+            // Jasne jądro słońca.
+            var core = ctx.createRadialGradient(cx, cy, 0, cx, cy, 34 * pulse);
+            core.addColorStop(0, "rgba(255,251,235,0.95)");
+            core.addColorStop(0.55, "rgba(253,224,71,0.75)");
+            core.addColorStop(1, "rgba(251,191,36,0)");
+            ctx.beginPath();
+            ctx.arc(cx, cy, 34 * pulse, 0, 6.283);
+            ctx.fillStyle = core;
+            ctx.fill();
+            // Dryfujące drobinki w ciepłym świetle.
+            particles.forEach(function (p) {
+              p.y -= p.speed * dt;
+              if (p.y < -6) { p.y = H + 6; p.x = rand(0, W); }
+              var x = p.x + Math.sin(t / 1100 + p.phase) * 10;
+              var twinkle = 0.6 + 0.4 * Math.sin(t / 520 + p.phase);
+              ctx.beginPath();
+              ctx.arc(x, p.y, p.r, 0, 6.283);
+              ctx.fillStyle = "rgba(254,240,138," + (p.alpha * twinkle) + ")";
+              ctx.fill();
+            });
+            // Miękkie wygaszenie przy brzegach canvasa, żeby poświata nie
+            // kończyła się widoczną prostą krawędzią warstwy.
+            ctx.globalCompositeOperation = "destination-out";
+            var fadeTop = ctx.createLinearGradient(0, 0, 0, 76);
+            fadeTop.addColorStop(0, "rgba(0,0,0,1)");
+            fadeTop.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = fadeTop;
+            ctx.fillRect(0, 0, W, 76);
+            var fadeLeft = ctx.createLinearGradient(0, 0, 56, 0);
+            fadeLeft.addColorStop(0, "rgba(0,0,0,1)");
+            fadeLeft.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = fadeLeft;
+            ctx.fillRect(0, 0, 56, H);
+            var fadeRight = ctx.createLinearGradient(W, 0, W - 56, 0);
+            fadeRight.addColorStop(0, "rgba(0,0,0,1)");
+            fadeRight.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = fadeRight;
+            ctx.fillRect(W - 56, 0, 56, H);
+            var fadeBottom = ctx.createLinearGradient(0, H, 0, H - 76);
+            fadeBottom.addColorStop(0, "rgba(0,0,0,1)");
+            fadeBottom.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = fadeBottom;
+            ctx.fillRect(0, H - 76, W, 76);
+            ctx.globalCompositeOperation = "source-over";
+          }
+
+          // Obwiednia dużego pioruna: uderzenie, przygaśnięcie, drugie
+          // uderzenie i wygaszenie — całość ok. 0,52 s.
+          function boltAlpha(age) {
+            var pts = [[0, 0], [70, 1], [150, 0.55], [210, 0.16], [280, 0.95], [520, 0]];
+            for (var i = 1; i < pts.length; i++) {
+              if (age <= pts[i][0]) {
+                var span = pts[i][0] - pts[i - 1][0];
+                var k = span > 0 ? (age - pts[i - 1][0]) / span : 0;
+                return pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k;
+              }
+            }
+            return 0;
+          }
+
+          function makeBolt() {
+            var points = [], branches = [];
+            var x = rand(W * 0.28, W * 0.72), steps = 15, i, j;
+            for (i = 0; i <= steps; i++) {
+              if (i > 0 && i < steps) x += rand(-34, 34);
+              x = Math.max(18, Math.min(W - 18, x));
+              points.push({ x: x, y: -10 + (H + 20) * i / steps });
+            }
+            for (i = 0; i < 4; i++) {
+              var from = points[3 + Math.floor(rand(0, steps - 6))];
+              var bx = from.x, by = from.y;
+              var dir = Math.random() < 0.5 ? -1 : 1;
+              var branch = [{ x: bx, y: by }];
+              var segs = 4 + Math.floor(rand(0, 3));
+              for (j = 0; j < segs; j++) {
+                bx += dir * rand(10, 30);
+                by += rand(16, 38);
+                branch.push({ x: bx, y: by });
+              }
+              branches.push(branch);
+            }
+            return { start: storm.clock, points: points, branches: branches };
+          }
+
+          function strokePath(points, width, style) {
+            ctx.beginPath();
+            ctx.moveTo(points[0].x, points[0].y);
+            for (var i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+            ctx.lineWidth = width;
+            ctx.strokeStyle = style;
+            ctx.stroke();
+          }
+
+          function drawStorm(t, dt) {
+            storm.clock += dt * 1000;
+            var now = storm.clock;
+            // Ciemna chmura burzowa u góry makiety.
+            var sky = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+            sky.addColorStop(0, "rgba(8,12,30,0.38)");
+            sky.addColorStop(1, "rgba(8,12,30,0)");
+            ctx.fillStyle = sky;
+            ctx.fillRect(0, 0, W, H * 0.55);
+            drawRain(t, dt);
+
+            if (!storm.bolt && now >= storm.nextBolt) {
+              storm.bolt = makeBolt();
+              storm.burst = null;
+            }
+            if (!storm.bolt && !storm.burst && now >= storm.nextBurst) {
+              // Seria błysków: 3–5 krótkich rozbłysków za chmurami.
+              var pulses = [], at = 0, count = 3 + Math.floor(rand(0, 3)), i;
+              for (i = 0; i < count; i++) {
+                pulses.push({ at: at, dur: rand(70, 120), peak: rand(0.12, 0.22) });
+                at += rand(130, 210);
+              }
+              storm.burst = {
+                start: now, x: rand(W * 0.15, W * 0.85), y: rand(H * 0.04, H * 0.32),
+                pulses: pulses, total: at + 160
+              };
+            }
+
+            if (storm.burst) {
+              var bAge = now - storm.burst.start;
+              if (bAge > storm.burst.total) {
+                storm.burst = null;
+                storm.nextBurst = now + rand(2200, 4800);
+              } else {
+                var bAlpha = 0;
+                storm.burst.pulses.forEach(function (p) {
+                  var k = (bAge - p.at) / p.dur;
+                  if (k >= 0 && k <= 1) bAlpha = Math.max(bAlpha, p.peak * Math.sin(Math.PI * k));
+                });
+                if (bAlpha > 0.003) {
+                  var bRadius = Math.max(W, H) * 0.75;
+                  var bGlow = ctx.createRadialGradient(storm.burst.x, storm.burst.y, 0, storm.burst.x, storm.burst.y, bRadius);
+                  bGlow.addColorStop(0, "rgba(219,234,254," + bAlpha + ")");
+                  bGlow.addColorStop(0.45, "rgba(147,197,253," + (bAlpha * 0.45) + ")");
+                  bGlow.addColorStop(1, "rgba(147,197,253,0)");
+                  ctx.fillStyle = bGlow;
+                  ctx.fillRect(0, 0, W, H);
+                }
+              }
+            }
+
+            if (storm.bolt) {
+              var age = now - storm.bolt.start;
+              if (age > 520) {
+                storm.bolt = null;
+                storm.nextBolt = now + rand(8000, 13000);
+                storm.nextBurst = Math.max(storm.nextBurst, now + 1000);
+              } else {
+                var a = boltAlpha(age);
+                // Rozbłysk wokół pioruna — miękki, bez białego ekranu.
+                var mid = storm.bolt.points[7];
+                var radius = Math.max(W, H) * 0.85;
+                var glow = ctx.createRadialGradient(mid.x, mid.y, 0, mid.x, mid.y, radius);
+                glow.addColorStop(0, "rgba(224,242,254," + (0.24 * a) + ")");
+                glow.addColorStop(0.5, "rgba(147,197,253," + (0.10 * a) + ")");
+                glow.addColorStop(1, "rgba(147,197,253,0)");
+                ctx.fillStyle = glow;
+                ctx.fillRect(0, 0, W, H);
+                // Piorun na samym wierzchu: odnogi, poświata i jasny rdzeń
+                // przez całą wysokość makiety.
+                ctx.lineCap = "round";
+                ctx.lineJoin = "round";
+                storm.bolt.branches.forEach(function (branch) {
+                  strokePath(branch, 3.2, "rgba(147,197,253," + (0.28 * a) + ")");
+                  strokePath(branch, 1.1, "rgba(224,242,254," + (0.75 * a) + ")");
+                });
+                strokePath(storm.bolt.points, 8, "rgba(96,165,250," + (0.30 * a) + ")");
+                strokePath(storm.bolt.points, 3.6, "rgba(191,219,254," + (0.72 * a) + ")");
+                strokePath(storm.bolt.points, 1.7, "rgba(255,255,255," + (0.97 * a) + ")");
+              }
+            }
+          }
+
+          function draw(t, dt) {
+            ctx.clearRect(0, 0, W, H);
+            if (effect === "snow") drawSnow(t, dt);
+            else if (effect === "rain") drawRain(t, dt);
+            else if (effect === "leaves") drawLeaves(t, dt);
+            else if (effect === "storm") drawStorm(t, dt);
+            else drawSun(t, dt);
+          }
+
+          function frame(ts) {
+            raf = null;
+            if (reduced || !tabVisible || !onScreen) return;
+            var dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.05) : 0.016;
+            lastTs = ts;
+            draw(ts, dt);
+            raf = window.requestAnimationFrame(frame);
+          }
+          function start() {
+            if (reduced || raf !== null || !tabVisible || !onScreen) return;
+            lastTs = 0;
+            raf = window.requestAnimationFrame(frame);
+          }
+          function stop() {
+            if (raf !== null) window.cancelAnimationFrame(raf);
+            raf = null;
+            lastTs = 0;
+          }
+
+          function resize() {
+            var rect = canvas.getBoundingClientRect();
+            var w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+            if (Math.abs(w - W) < 1 && Math.abs(h - H) < 1 && canvas.width > 0) return;
+            W = w; H = h;
+            var dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = Math.round(W * dpr);
+            canvas.height = Math.round(H * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            makeParticles();
+            if (reduced) draw(1200, 0);
+          }
+
+          resize();
+          start();
+
+          window.addEventListener("resize", function () { resize(); start(); }, { passive: true });
+          document.addEventListener("visibilitychange", function () {
+            tabVisible = !document.hidden;
+            if (tabVisible) start(); else stop();
+          });
+          if (window.IntersectionObserver) {
+            new window.IntersectionObserver(function (entries) {
+              onScreen = entries[0].isIntersecting;
+              if (onScreen) start(); else stop();
+            }, { threshold: 0.04 }).observe(canvas);
+          }
+        } catch (e) { /* makieta działa bez animacji */ }
+      })();
+    </script>
+    <script>
+      (function () {
+        // Formularz kontaktowy w okienku: przycisk „Napisz do nas” otwiera
+        // modal z polami Imię / e-mail / wiadomość. Wysyłka idzie przez
+        // darmową usługę FormSubmit (endpoint AJAX, fetch POST z JSON) prosto
+        // na skrzynkę właściciela — bez przeładowania strony i bez potrzeby
+        // aplikacji poczty na telefonie (problem z iPhone'a). Adres e-mail
+        // nie jest pokazywany jako tekst na stronie.
+        var openBtn = document.getElementById("contact-open");
+        var modal = document.getElementById("contact-modal");
+        var closeBtn = document.getElementById("contact-close");
+        var form = document.getElementById("contact-form");
+        var sendBtn = document.getElementById("form-send");
+        var status = document.getElementById("form-status");
+        if (!openBtn || !modal || !closeBtn || !form || !sendBtn || !status) return;
+        var lastFocus = null;
+
+        function t(key, fallback) {
+          try {
+            var value = window.PogodaStronaT ? window.PogodaStronaT(key) : null;
+            return (typeof value === "string" && value !== key) ? value : fallback;
+          } catch (e) { return fallback; }
+        }
+        function showStatus(kind, text) {
+          status.className = "form-status " + kind;
+          status.textContent = text;
+          status.hidden = false;
+        }
+        function openModal() {
+          lastFocus = document.activeElement;
+          modal.hidden = false;
+          document.body.classList.add("modal-open");
+          var first = document.getElementById("form-name");
+          if (first) { try { first.focus(); } catch (e) { /* fokus jest dodatkiem */ } }
+        }
+        function closeModal() {
+          modal.hidden = true;
+          document.body.classList.remove("modal-open");
+          if (lastFocus && typeof lastFocus.focus === "function") {
+            try { lastFocus.focus(); } catch (e) { /* jak wyżej */ }
+          }
+        }
+
+        openBtn.addEventListener("click", openModal);
+        closeBtn.addEventListener("click", closeModal);
+        modal.addEventListener("click", function (event) {
+          if (event.target === modal) closeModal();
+        });
+        document.addEventListener("keydown", function (event) {
+          if (event.key === "Escape" && !modal.hidden) closeModal();
+        });
+
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var name = document.getElementById("form-name");
+          var email = document.getElementById("form-email");
+          var message = document.getElementById("form-message");
+          var honey = document.getElementById("form-honey");
+          // Walidacja przeglądarki (required + type=email) mimo novalidate
+          // na formularzu — pokazuje natywne podpowiedzi przy polach.
+          if (typeof form.reportValidity === "function" && !form.reportValidity()) return;
+          sendBtn.disabled = true;
+          sendBtn.textContent = t("formSending", "Wysyłanie…");
+          status.hidden = true;
+          fetch("https://formsubmit.co/ajax/jacekswierczek85@gmail.com", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({
+              name: name ? name.value.trim() : "",
+              email: email ? email.value.trim() : "",
+              message: message ? message.value.trim() : "",
+              _honey: honey ? honey.value : "",
+              _subject: "Wiadomość ze strony Pogody",
+              _captcha: "false"
+            })
+          }).then(function (response) {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json().catch(function () { return {}; });
+          }).then(function () {
+            showStatus("ok", t("formSuccess", "Dziękujemy! Wiadomość wysłana."));
+            form.reset();
+          }).catch(function () {
+            showStatus("err", t("formError", "Nie udało się wysłać wiadomości. Sprawdź połączenie i spróbuj ponownie."));
+          }).then(function () {
+            sendBtn.disabled = false;
+            sendBtn.textContent = t("formSend", "Wyślij");
+          });
+        });
+      })();
+    </script>
+    <script>
+      // Treść jest już w DOM i zainicjalizowana — ukryj komunikat ładowania
+      // i anuluj watchdog. Osobny, ostatni skrypt: działa nawet, gdyby
+      // którykolwiek wcześniejszy skrypt inicjalizujący rzucił błędem.
+      (function () {
+        try {
+          window.__pogodaPageRendered = true;
+          if (window.__pogodaLoadingTimer) {
+            clearTimeout(window.__pogodaLoadingTimer);
+            window.__pogodaLoadingTimer = null;
+          }
+          var loading = document.getElementById("page-loading");
+          if (loading) loading.hidden = true;
+        } catch (e) {
+          try {
+            var fallbackLoading = document.getElementById("page-loading");
+            if (fallbackLoading) fallbackLoading.style.display = "none";
+          } catch (ignored) { /* treść i tak jest pod komunikatem */ }
+        }
+      })();
+    </script>
+  </body>
+</html>

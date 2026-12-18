@@ -2296,16 +2296,16 @@
           sendBtn.disabled = true;
           sendBtn.textContent = t("formSending", "Wysyłanie…");
           status.hidden = true;
-          fetch("https://formsubmit.co/ajax/jacekswierczek85@gmail.com", {
+          fetch("https://api.web3forms.com/submit", {
             method: "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify({
               name: name ? name.value.trim() : "",
               email: email ? email.value.trim() : "",
               message: message ? message.value.trim() : "",
-              _honey: honey ? honey.value : "",
-              _subject: "Wiadomość ze strony Pogody",
-              _captcha: "false"
+              access_key: "0fb84c96-a030-494f-8178-c32377fd4f7c",
+              subject: "Wiadomość ze strony Pogody",
+              botcheck: honey ? honey.value : ""
             })
           }).then(function (response) {
             if (!response.ok) throw new Error("HTTP " + response.status);
